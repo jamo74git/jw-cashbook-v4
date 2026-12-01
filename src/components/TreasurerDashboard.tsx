@@ -15,6 +15,7 @@ import * as capture from "@/db/captureRepo";
 import * as dash from "@/db/dashboardRepo";
 import { resolveSignOff } from "@/lib/completeCapture";
 import { syncPending } from "@/utils/syncEngine";
+import { syncPeriodsFromServer } from "@/utils/serverPeriodSync";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { getCurrentOacWeek } from "@/lib/oacWeeks";
 import { periodStatusLabel } from "@/lib/statusLabels";
@@ -115,6 +116,14 @@ export function TreasurerDashboard() {
               "No congregation context yet. Connect online once to initialise, then work offline.",
           });
           return;
+        }
+        // When online, hydrate Dexie with server records before reading KPIs.
+        if (navigator.onLine) {
+          try {
+            await syncPeriodsFromServer(congregationId);
+          } catch (syncErr) {
+            console.warn("[TreasurerDashboard] server period sync failed; using local data:", syncErr);
+          }
         }
         const cur = getCurrentOacWeek();
         const [s, outstanding, cvb, faithfulness, interim, recent, mStatus] = await Promise.all([
