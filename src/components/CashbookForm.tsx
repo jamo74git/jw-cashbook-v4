@@ -797,6 +797,15 @@ export function CashbookForm({ period, role, officers, proofMandatory, onChanged
             captured entries, not distinct people - a combined officer/spouse tithe may be one entry.
           </p>
         )}
+        {/* Bug 2: when no Priests are available offline, explain rather than silently empty. */}
+        {activeTab === "Members" && priests.length === 0 && !navigator.onLine && (
+          <p
+            role="alert"
+            className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+          >
+            No Priests cached for this congregation. Connect online to refresh the roster.
+          </p>
+        )}
         {(activeTab === "Members" || activeTab === "Officers") &&
           groupItemsByOfficer(tabList, pickerOfficers).map((g) => {
             const off = allOfficers.find((o) => o.id === g.officerId);

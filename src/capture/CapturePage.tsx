@@ -5,6 +5,9 @@ import { getDashboardRoute } from "@/lib/permissions";
 import { getSession } from "@/services/authService";
 import * as capture from "@/db/captureRepo";
 import { refreshReferenceCache } from "@/utils/cacheLoader";
+import { syncPeriodsFromServer } from "@/utils/serverPeriodSync";
+import { createClient } from "@/lib/supabase/client";
+import { db } from "@/db/schema";
 import { getOacWeeks, getCurrentOacWeek, isFutureOacService, type OacWeek } from "@/lib/oacWeeks";
 import { periodStatusLabel } from "@/lib/statusLabels";
 import { CashbookForm } from "@/components/CashbookForm";
@@ -32,6 +35,8 @@ export function CapturePage() {
   const [proofMandatory, setProofMandatory] = useState(false);
   const [period, setPeriod] = useState<LocalPeriod | null>(null);
   const [futureBlocked, setFutureBlocked] = useState(false); // Task 2: future service date selected
+  // Bug 2: separate error state for priest roster refresh failure (congregation context is valid).
+  const [priestRefreshError, setPriestRefreshError] = useState<string | null>(null);
   const { periodLocalId } = useParams<{ periodLocalId?: string }>();
   const navigate = useNavigate();
 
@@ -56,6 +61,15 @@ export function CapturePage() {
         return;
       }
 
+      // Bug 1: When online, hydrate Dexie with server records before reading local data.
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        try {
+          await syncPeriodsFromServer(congregationId);
+        } catch (syncErr) {
+          console.warn("[CapturePage] server period sync failed; using local data:", syncErr);
+        }
+      }
+
       // Open a specific week by its stable local id when routed as /capture/:id,
       // initialising the month + week + service FROM that period (not the current
       // week) so the correct period opens. Falls back to the current week otherwise.
@@ -69,22 +83,46 @@ export function CapturePage() {
       setBase({ year: initial.year, month: initial.month });
       setWeeks(getOacWeeks(initial.year, initial.month));
       setWeekKey(initial.weekKey);
+
+      // Bug 2: Check for Priest availability, not just empty officer cache.
       let cachedOfficers = await capture.listOfficers(congregationId);
-      // Empty cache while online: pull reference data once and re-read (never blocks offline use).
-      if (cachedOfficers.length === 0 && (typeof navigator === "undefined" || navigator.onLine)) {
+      const isOnline = typeof navigator === "undefined" || navigator.onLine;
+      const hasPriest = cachedOfficers.some((o) => o.rank === "Priest" && o.is_active);
+
+      if (isOnline && (!hasPriest)) {
+        // No eligible Priest cached (even if Underdeacons are present) — refresh once.
         try {
+          setPriestRefreshError(null);
           await refreshReferenceCache();
           cachedOfficers = await capture.listOfficers(congregationId);
-        } catch {
-          /* keep the empty list; refreshReferenceCache already logs per-query failures */
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to refresh officer roster";
+          console.warn("[CapturePage] priest roster refresh failed:", msg);
+          setPriestRefreshError(msg);
+          // Keep the existing cache — do not clear cachedOfficers.
         }
       }
+
       setOfficers(cachedOfficers);
       setProofMandatory(await capture.getProofMandatory(congregationId));
       setCtx({ status: "ready", role, congregationId, userId });
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [periodLocalId]);
+
+  // Retry the priest roster refresh (shown when priestRefreshError is set).
+  const retryPriestRefresh = useCallback(async () => {
+    if (ctx.status !== "ready") return;
+    setPriestRefreshError(null);
+    try {
+      await refreshReferenceCache();
+      const updated = await capture.listOfficers(ctx.congregationId);
+      setOfficers(updated);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to refresh officer roster";
+      setPriestRefreshError(msg);
+    }
+  }, [ctx]);
 
   // Resolve/create the local period whenever week or service changes.
   const resolvePeriod = useCallback(async () => {
@@ -98,6 +136,44 @@ export function CapturePage() {
       return;
     }
     setFutureBlocked(false);
+
+    // Bug 1: when online, check Dexie first by naturalKey; if not found, query the server
+    // before creating a new Draft. This avoids creating duplicate empty periods when server
+    // records already exist.
+    const naturalKey = `${ctx.congregationId}|${weekKey}|${service}`;
+    const inDexie = await db.periods.where("naturalKey").equals(naturalKey).first();
+    if (inDexie) {
+      setPeriod(inDexie);
+      return;
+    }
+
+    const isOnline = typeof navigator === "undefined" || navigator.onLine;
+    if (isOnline) {
+      // Not in Dexie — check the server before creating a Draft.
+      try {
+        const supabase = createClient();
+        const { data: serverRows } = await supabase
+          .from("cashbook_period")
+          .select("id")
+          .eq("congregation_id", ctx.congregationId)
+          .eq("week_key", weekKey)
+          .eq("service", service)
+          .limit(1);
+        if (serverRows && serverRows.length > 0) {
+          // Server has this period — reconcile it into Dexie, then read it back.
+          await syncPeriodsFromServer(ctx.congregationId);
+          const reconciled = await db.periods.where("naturalKey").equals(naturalKey).first();
+          if (reconciled) {
+            setPeriod(reconciled);
+            return;
+          }
+        }
+      } catch {
+        // Network error — fall through to local creation below.
+      }
+    }
+
+    // Period is confirmed absent on the server (or we are offline): create a Draft.
     const p = await capture.getOrCreateLocalPeriod({
       congregationId: ctx.congregationId,
       weekKey,
@@ -155,6 +231,27 @@ export function CapturePage() {
           )}
         </div>
       </div>
+
+      {/* Bug 2: Inline alert when priest roster refresh failed. */}
+      {priestRefreshError && (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+        >
+          <span className="flex-1">
+            Could not refresh officer roster: {priestRefreshError}. Existing cached data is preserved.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-[11px]"
+            onClick={() => void retryPriestRefresh()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
 
       {futureBlocked ? (
         <div className="space-y-3">
