@@ -10,7 +10,7 @@
 
 **Repo / branch**
 - Repo: `github.com/jamo74git/jw-cashbook-v4` (also OneDrive-synced).
-- Working branch: `feat/treasurer-dashboard-v1`, pushed tip = `9408e938` (continuity log commit); upstream tracking is set. Later commits may exist, so check `git log`.
+- Working branch: `feat/treasurer-dashboard-v1`, pushed tip = `9408e938` (continuity log commit); upstream tracking is set. Local tip is `44c527dd` (Bug 2 fix) — NOT pushed. Use `git log` to confirm.
 - `main` = `d34a3f51` (older Node build; it is the Vercel **Production** branch).
 - Pre-production. App has NOT launched. First demo: **November 2026**. A full
   functional retest follows the current hardening work.
@@ -107,6 +107,25 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-11-28
+- Bug 1 (online loading): created `src/utils/serverPeriodSync.ts` — fetches
+  `cashbook_period` + `cashbook_line_item` from Supabase and reconciles into Dexie
+  without duplicating rows or upload-queue entries; preserves pending/failed rows and
+  proof blobs. Called in `TreasurerDashboard` and `CapturePage` init effects (guarded
+  by `navigator.onLine`). `CapturePage.resolvePeriod` now checks Dexie by naturalKey
+  first, then queries Supabase, before creating a Draft. 10 new tests in
+  `src/utils/serverPeriodSync.test.ts`.
+- Bug 2 (empty Select Priest): `CapturePage` init now checks for an active Priest in
+  the cache (not just non-empty officer list); refreshes once when online and no Priest
+  found; surfaces `priestRefreshError` inline alert with a Retry button on failure.
+  `CashbookForm` Members tab renders an explanatory message when offline with no
+  Priests cached. 3 new regression tests in
+  `src/capture/capturePage.priestRefresh.test.ts`.
+- Commits: `bb7cc1fe` (Bug 1), `44c527dd` (Bug 2). Both on
+  `feat/treasurer-dashboard-v1`. Not pushed (per task instructions).
+- Checks run: `tsc --noEmit` 0 errors; `vitest run` 250 pass (13 new);
+  `vite build` success; `eslint` baseline (1 pre-existing error, 6 warnings).
 
 ### 2026-11-27
 - Revised the two unbuilt specs (documentation only, no code, no migration applied, no backend write, no push) for the user's
