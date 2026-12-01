@@ -1,0 +1,17 @@
+﻿{
+  "verdict": "APPROVED",
+  "high": 0,
+  "medium": 0,
+  "nit": 0,
+  "commit_reviewed": "fix commit on top of 43df26c8 (see git log)",
+  "sql_parsed_by_postgres": false,
+  "note": "APPROVED for documentation and SQL authoring only. The SQL has NOT been parsed by Postgres and test 7c has not been run; both remain gated on a disposable stack (T19/T27). No migration applied, nothing pushed.",
+  "findings": [
+    {"id": 1, "severity": "MEDIUM", "status": "closed", "title": "Branch (a) of scope_district_readable could admit an unassigned HO", "resolution": "Read-only pg_get_functiondef on cwdyixafvylzgtpsfmwr showed get_my_hierarchy_ids() has a District scope branch (congregations where district_id = hierarchy_id of an active in-window access row) with no ho_district_assignments check, so an HO row (scope_level District) WOULD admit its whole district. Branch (a) in 20261124110000_scope_notice.sql is now guarded with not exists(active in-window HO row for auth.uid()); an HO is admitted only via branch (b). 20261124115000_expense_category.sql only calls scope_district_readable, so it inherits the fix. Requirement 6.4 and design 4.1 reworded to the verified behaviour; test 7c kept (and 5b in the category footer)."},
+    {"id": 2, "severity": "NIT", "status": "closed", "title": "SQL footer test label 7b vs 7c", "resolution": "Footer item renamed 7c and range 1-7b changed to 1-7c in scope_notice.sql."},
+    {"id": 3, "severity": "NIT", "status": "closed", "title": "Mojibake at burial-notice-and-trend/design.md lines 732-733", "resolution": "Restored U+2229 and U+2209 (UTF-8, no BOM). A code-point scan of both spec folders and all 2026112* migrations found no other mojibake."}
+  ],
+  "closed_from_prior": ["rev2-1 branch (c) excludes HO", "rev2-2 appendix ordering indexed"],
+  "residual_unverified": ["all SQL unparsed by Postgres", "test 7c not run", "a user holding both an HO row and a non-HO row is treated as HO for branch (a) (reads via branch (b) and non-HO branch (c) only); acceptable, noted"],
+  "open_decisions": ["D18 REPLACE vs MERGE", "O1 notice precedence"]
+}

@@ -242,7 +242,7 @@ the caller's user id, an active, in-window HO access row plus the district assig
 Function cannot widen access.
 6.4 **Every role reads notices, the Secretary included (RD1).** An authenticated user, whatever the role, shall be able to
 SELECT only active notices of their own district. "Own district" means the notice's district contains a congregation that
-the user's access covers: through `get_my_hierarchy_ids()`, or through any non-HO active, in-window `user_hierarchy_access` row
+the user's access covers: through `get_my_hierarchy_ids()` (not for a caller who holds an active in-window HO row, because the live function admits a whole district for a District-scope row without checking `ho_district_assignments`; verified read-only 2026-11-27), or through any non-HO active, in-window `user_hierarchy_access` row
 whose `congregation_id` is the congregation or whose `hierarchy_id` is the congregation's hierarchy, eldership,
 overseership, apostleship or district id; or the user is an HO assigned to that district (an HO access row without the `ho_district_assignments` row admits nothing, steering invariant 3). The rule is one shared SQL function
 (`scope_district_readable`) with no role term, and the expense category configuration of Spec 1 uses the same function.

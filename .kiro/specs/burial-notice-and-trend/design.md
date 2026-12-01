@@ -275,9 +275,9 @@ create policy scope_notice_select on public.scope_notice
   for select to authenticated
   using (is_active and public.scope_district_readable(district_id));
 -- scope_district_readable(d) is true when d contains a congregation covered by the caller through
---   (a) get_my_hierarchy_ids(), or (b) an HO assignment to d, or (c) any NON-HO active in-window user_hierarchy_access
+--   (a) get_my_hierarchy_ids() (skipped for a caller with an active in-window HO row), or (b) an HO assignment to d, or (c) any NON-HO active in-window user_hierarchy_access
 --   row whose congregation_id is that congregation or whose hierarchy_id is the congregation's hierarchy, eldership,
---   overseership, apostleship or district id. Branch (c) excludes role HO (an HO is admitted only by branch (b), which checks the assignment, so an unassigned HO reads nothing). Branch (c) is what admits an Elder (Eldership row) and a Secretary
+--   overseership, apostleship or district id. Branch (c) excludes role HO, and branch (a) is skipped for an HO caller, because the live get_my_hierarchy_ids() has a District-scope branch that does not check ho_district_assignments (verified read-only 2026-11-27, pg_get_functiondef): an HO is admitted only by branch (b), which checks the assignment, so an unassigned HO reads nothing (test 7c, still to be run on a disposable stack). Branch (c) is what admits an Elder (Eldership row) and a Secretary
 --   without depending on get_my_hierarchy_ids() role coverage.
 ```
 
@@ -285,7 +285,7 @@ No INSERT/UPDATE/DELETE grant or policy exists, so the browser cannot write (req
 `get_my_hierarchy_ids()` is verified to return congregation ids: existing migrations compare it with
 `cashbook_period.congregation_id` and `cashbook_attachment.congregation_id`
 (`20261105110000_signoff_foundation.sql` lines 235, 304, 315; `20261105130000_tranche4_proof_access.sql` line 283), so the
-Treasurer's read of notices through the `congregations` join works on that basis. Its role coverage (Overseer, Apostle, Elder,
+Treasurer's read of notices through the `congregations` join works on that basis. Its District-scope branch admits every congregation of the row's district without checking `ho_district_assignments` (live body read 2026-11-27), which is why branch (a) is skipped for an HO caller. Its role coverage (Overseer, Apostle, Elder,
 Secretary) is [UNVERIFIED], which is why the shared read function has branch (c): an Elder or Secretary is admitted through
 their own access row, so "every role reads" (RD1) does not depend on that function. Branch (c) matches the verified row shapes
 (F27). No Secretary row exists in the test data, so the Secretary read is proven only on a stack (integration case 7). If the
@@ -729,8 +729,8 @@ export async function getFaithfulnessHistory(congregationId: string, window: 4 |
 - Periods: `periodsFor(congregationId)` sorted by `byWeekDesc`, take 4 or up to 26 ("all"; `capped` true when more exist).
 - For each period: `lineItemsForPeriod`, collect `officer_id` set `R(p)`.
 - Officers: the active cached officers (same query as `listOfficersWithoutRecentTithe`).
-- Per period: `tithed = |active âˆ© R(p)|`, `notTithed = |active| - tithed`. Per officer: `missed = count of periods where
-  officer âˆ‰ R(p)`, `of = number of periods`.
+- Per period: `tithed = |active ∩ R(p)|`, `notTithed = |active| - tithed`. Per officer: `missed = count of periods where
+  officer ∉ R(p)`, `of = number of periods`.
 - Period label: `oacServiceDateLabel(year, month, week)` plus `AM`/`PM` (existing helper, F16 context).
 - Pure core `buildFaithfulness(officers, periodRefs)` in `src/lib/faithfulness.ts` so both the Dexie and the live paths
   share it.

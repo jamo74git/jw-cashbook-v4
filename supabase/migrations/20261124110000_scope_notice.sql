@@ -78,7 +78,12 @@ create index if not exists scope_notice_district_idx
 --    so the browser cannot write. service_role bypasses RLS.
 --    Read: any role (no role term), through the shared function scope_district_readable. Three ways in,
 --    all district based:
---      a. get_my_hierarchy_ids() congregations (existing pattern, verified to return congregation ids);
+--      a. get_my_hierarchy_ids() congregations (existing pattern, verified to return congregation ids),
+--         for a caller with NO active in-window HO row. Verified read-only 2026-11-27: the live
+--         get_my_hierarchy_ids() has a 'District' scope branch (congregations where district_id =
+--         the access row's hierarchy_id) that does not check ho_district_assignments, so an HO row
+--         (scope_level 'District') would admit its whole district. Branch (a) is therefore skipped
+--         for an HO caller, which keeps steering invariant 3 (an unassigned HO sees nothing);
 --      b. the HO assigned to the district;
 --      c. any NON-HO active, in-window access row (an HO row with no assignment must see nothing,
 --         steering invariant 3) that covers a congregation of the district: the row's
@@ -92,8 +97,15 @@ create or replace function public.scope_district_readable(p_district uuid)
 returns boolean
 language sql stable security definer set search_path to '' as $$
   select
-    p_district in (select c.district_id from public.congregations c
-                    where c.id in (select public.get_my_hierarchy_ids()))
+    (    -- branch (a): not for an HO caller (see note above); an HO is admitted by branch (b) only
+         not exists (select 1 from public.user_hierarchy_access h
+                      where h.user_id = (select auth.uid())
+                        and h.status = 'active'
+                        and h.start_date <= now()
+                        and (h.end_date is null or h.end_date >= now())
+                        and h.role = 'HO')
+         and p_district in (select c.district_id from public.congregations c
+                             where c.id in (select public.get_my_hierarchy_ids())))
     or p_district in (select hda.district_id from public.ho_district_assignments hda
                        where hda.user_id = (select auth.uid()))
     or p_district in (
@@ -342,7 +354,7 @@ revoke all on function public.scope_notice_retire(uuid,uuid) from public, anon, 
 grant execute on function public.scope_notice_retire(uuid,uuid) to service_role;
 
 -- ============================================================================
--- NEEDS DISPOSABLE-STACK TESTING (supabase/tests/scope_notice_rls.test.sql, design 16 cases 1-7b, 11a-11d):
+-- NEEDS DISPOSABLE-STACK TESTING (supabase/tests/scope_notice_rls.test.sql, design 16 cases 1-7c, 11a-11d):
 --  1. authenticated cannot INSERT/UPDATE/DELETE scope_notice; cannot execute any function here.
 --  2. 400 versus 403 split: nonexistent node 22023, other district 42501.
 --  3. Message rules: E'\n', E'\t', E'\r\n', spaces only, E'a\x01b' (control char), 1001 chars -> 22023
@@ -353,7 +365,7 @@ grant execute on function public.scope_notice_retire(uuid,uuid) to service_role;
 --     not conflict; an edit that changes the type raises 22023.
 --  7. Read rule: a Secretary, an Elder (Eldership row), a Treasurer, an Auditor in the district each read
 --     the active notice; a user of another district reads none; retired rows are invisible.
---  7b. An HO access row for district D with NO ho_district_assignments row reads zero scope_notice rows
+--  7c. An HO access row for district D with NO ho_district_assignments row reads zero scope_notice rows
 --      and zero expense_category_config rows (invariant 3); with the assignment it reads them.
 --  8. Create-date boundary: expires_on = current_date - 1 accepted, current_date - 2 rejected (22023).
 -- END - NOT APPLIED.
