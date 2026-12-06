@@ -7,10 +7,12 @@ import {
   CENSUS_VIEW,
   CENSUS_EDIT,
   CAPTURE_R0_CONFIRM,
+  CAPTURE_ADVANCE,
   MONTH_SUBMIT,
   OFFICER_FAITHFULNESS_VIEW,
   logActingAsTreasurer,
 } from "@/lib/permissions";
+import { getAdvanceCaptureAvailability } from "@/lib/advanceCapture";
 import * as capture from "@/db/captureRepo";
 import * as dash from "@/db/dashboardRepo";
 import { resolveSignOff } from "@/lib/completeCapture";
@@ -263,6 +265,11 @@ function CaptureLanding({
 
   const canSubmitMonth = hasPermission(role, MONTH_SUBMIT);
   const canViewFaithfulness = hasPermission(role, OFFICER_FAITHFULNESS_VIEW);
+  // Advance Capture control is matrix-gated (Treasurer/Chairperson see it) but ALWAYS
+  // disabled: no authoritative month-level SubmittedToHO source exists to unlock it
+  // (feasibility gate). The reason is surfaced as helper text + tooltip with aria wiring.
+  const canSeeAdvanceCapture = hasPermission(role, CAPTURE_ADVANCE);
+  const advanceCapture = getAdvanceCaptureAvailability(role);
 
   async function handleSubmitMonth() {
     setMonthBusy(true);
@@ -403,8 +410,25 @@ function CaptureLanding({
           >
             + New Week
           </Button>
+          {canSeeAdvanceCapture && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!advanceCapture.available}
+              aria-disabled={!advanceCapture.available}
+              aria-describedby="advance-capture-reason"
+              title={advanceCapture.reason}
+            >
+              Advance Capture
+            </Button>
+          )}
         </div>
       </div>
+      {canSeeAdvanceCapture && !advanceCapture.available && (
+        <p id="advance-capture-reason" className="text-[11px] text-muted-foreground" role="note">
+          Advance Capture is unavailable. {advanceCapture.reason}
+        </p>
+      )}
       {showSyncHelp && (
         <div id="sync-legend" className="rounded border bg-muted/30 p-2 text-[11px] space-y-1">
           <p><b>Synced</b> — acknowledged by the server.</p>

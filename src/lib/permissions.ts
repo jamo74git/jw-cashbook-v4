@@ -26,6 +26,11 @@ const PERMISSIONS: Record<string, Record<Role, PermCode>> = {
   // ── Member Tithing Capture ──────────────────────────────────────────────
   "capture.view": { HO: "V", Apostle: "V", Overseer: "V", Elder: "V", Chairperson: "V", Auditor: "V", Treasurer: "V", Secretary: "T" },
   "capture.create": { HO: "-", Apostle: "-", Overseer: "-", Elder: "O", Chairperson: "C", Auditor: "-", Treasurer: "C", Secretary: "-" },
+  // Advance Capture (next OAC service before it opens): matrix-gated to Treasurer/Chairperson.
+  // The capability itself is kept UNAVAILABLE at runtime (see advanceCapture.ts) because there
+  // is no authoritative month-level Overseer->HO SubmittedToHO source to verify against; this
+  // row only decides who MAY see the (always-disabled) control, routed via hasPermission.
+  "capture.advance": { HO: "-", Apostle: "-", Overseer: "-", Elder: "-", Chairperson: "C", Auditor: "-", Treasurer: "C", Secretary: "-" },
   "capture.edit": { HO: "-", Apostle: "-", Overseer: "-", Elder: "O", Chairperson: "E", Auditor: "-", Treasurer: "E", Secretary: "-" },
   "capture.submit": { HO: "-", Apostle: "-", Overseer: "-", Elder: "O", Chairperson: "S", Auditor: "-", Treasurer: "S", Secretary: "-" },
 
@@ -136,6 +141,8 @@ export const CENSUS_EDIT = "census.manage_edit";
 
 // MVP hardening v5 capability keys (matrix-driven; no role-string checks in the UI).
 export const CAPTURE_R0_CONFIRM = "capture.r0_confirm";
+// Advance Capture capability key (matrix-driven; no role-string checks in the UI).
+export const CAPTURE_ADVANCE = "capture.advance";
 export const MONTH_SUBMIT = "month.bulk_submit_to_overseer";
 export const OFFICER_FAITHFULNESS_VIEW = "dashboard.officer_faithfulness";
 

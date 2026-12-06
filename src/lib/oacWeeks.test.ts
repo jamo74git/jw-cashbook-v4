@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
-import { getOacWeeks } from "@/lib/oacWeeks";
+import { getOacWeeks, getCurrentOacWeek, isFutureOacService } from "@/lib/oacWeeks";
 
 function sundaysOfMonth(year: number, month: number): Date[] {
   const arr: Date[] = [];
@@ -46,5 +46,35 @@ describe("getOacWeeks", () => {
       ),
       { numRuns: 200 }
     );
+  });
+});
+
+describe("getCurrentOacWeek — SAST default, previous-month aware", () => {
+  // Explicit `now` passed as a UTC instant so the cases are timezone-independent. Noon UTC
+  // => 14:00 Africa/Johannesburg (UTC+2) on the same calendar day.
+  // Nov 2026 OAC weeks: W1 Nov8, W2 Nov15, W3 Nov22, W4 Nov29, W5 Dec6.
+  // Dec 2026 OAC weeks: W1 Dec13, W2 Dec20, W3 Dec27, W4 Jan3.
+
+  it("2026-12-04 -> 2026-11-W4 (latest opening Sunday on/before today is Nov29)", () => {
+    const cur = getCurrentOacWeek(new Date("2026-12-04T12:00:00Z"));
+    expect(cur.year).toBe(2026);
+    expect(cur.month).toBe(11);
+    expect(cur.weekKey).toBe("2026-11-W4");
+  });
+
+  it("2026-12-11 -> 2026-11-W5 and Dec W1 is still future (not open for normal capture)", () => {
+    const cur = getCurrentOacWeek(new Date("2026-12-11T12:00:00Z"));
+    expect(cur.year).toBe(2026);
+    expect(cur.month).toBe(11);
+    expect(cur.weekKey).toBe("2026-11-W5");
+    expect(isFutureOacService(2026, 12, 1, new Date("2026-12-11T12:00:00Z"))).toBe(true);
+  });
+
+  it("2026-12-13 -> 2026-12-W1 opens and is no longer future", () => {
+    const cur = getCurrentOacWeek(new Date("2026-12-13T12:00:00Z"));
+    expect(cur.year).toBe(2026);
+    expect(cur.month).toBe(12);
+    expect(cur.weekKey).toBe("2026-12-W1");
+    expect(isFutureOacService(2026, 12, 1, new Date("2026-12-13T12:00:00Z"))).toBe(false);
   });
 });
