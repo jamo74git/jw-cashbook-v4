@@ -95,6 +95,9 @@ export function TreasurerDashboard() {
   const [monthStatus, setMonthStatus] = useState<MonthStatus>("Open");
   const [active, setActive] = useState<Section>("capture");
   const [reloadTick, setReloadTick] = useState(0);
+  // Bug 1: distinguish a FAILED server refresh (show local data + banner) from a genuinely
+  // empty dashboard. True when the online sync could not fetch from the server this load.
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -117,14 +120,21 @@ export function TreasurerDashboard() {
           });
           return;
         }
-        // When online, hydrate Dexie with server records before reading KPIs.
+        // When online, hydrate Dexie with server records before reading KPIs. Consume the
+        // result: a failed fetch still falls through to the local Dexie read below so any
+        // local/unsynced work renders, but we flag it so the UI can say the refresh failed
+        // rather than implying the dashboard is genuinely empty.
+        let fetchFailed = false;
         if (navigator.onLine) {
           try {
-            await syncPeriodsFromServer(congregationId);
+            const syncResult = await syncPeriodsFromServer(congregationId);
+            if (!syncResult.fetchSucceeded) fetchFailed = true;
           } catch (syncErr) {
             console.warn("[TreasurerDashboard] server period sync failed; using local data:", syncErr);
+            fetchFailed = true;
           }
         }
+        setRefreshFailed(fetchFailed);
         const cur = getCurrentOacWeek();
         const [s, outstanding, cvb, faithfulness, interim, recent, mStatus] = await Promise.all([
           dash.getDashboardSettings(congregationId),
@@ -170,6 +180,17 @@ export function TreasurerDashboard() {
   return (
     <main className="max-w-5xl mx-auto p-4 space-y-4">
       <h1 className="text-lg font-bold">{dashboardTitle(readyCtx.role)}</h1>
+
+      {/* Bug 1: failed server refresh — show local data with a clear banner (distinct from the
+          genuine "No captured weeks yet." empty state below). */}
+      {refreshFailed && (
+        <div
+          role="alert"
+          className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+        >
+          Couldn&rsquo;t refresh from the server; showing data saved on this device.
+        </div>
+      )}
 
       {/* Top selectors — Capture first, Census last. */}
       <div className="flex flex-wrap gap-2">

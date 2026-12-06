@@ -37,6 +37,9 @@ export function CapturePage() {
   const [futureBlocked, setFutureBlocked] = useState(false); // Task 2: future service date selected
   // Bug 2: separate error state for priest roster refresh failure (congregation context is valid).
   const [priestRefreshError, setPriestRefreshError] = useState<string | null>(null);
+  // Bug 1: non-blocking flag when the online server period refresh could not fetch; capture
+  // still proceeds from local Dexie data.
+  const [periodRefreshFailed, setPeriodRefreshFailed] = useState(false);
   const { periodLocalId } = useParams<{ periodLocalId?: string }>();
   const navigate = useNavigate();
 
@@ -62,13 +65,19 @@ export function CapturePage() {
       }
 
       // Bug 1: When online, hydrate Dexie with server records before reading local data.
+      // Consume the result so a failed fetch surfaces a non-blocking banner (capture still
+      // proceeds from local data) rather than silently appearing empty.
+      let periodFetchFailed = false;
       if (typeof navigator === "undefined" || navigator.onLine) {
         try {
-          await syncPeriodsFromServer(congregationId);
+          const syncResult = await syncPeriodsFromServer(congregationId);
+          if (!syncResult.fetchSucceeded) periodFetchFailed = true;
         } catch (syncErr) {
           console.warn("[CapturePage] server period sync failed; using local data:", syncErr);
+          periodFetchFailed = true;
         }
       }
+      setPeriodRefreshFailed(periodFetchFailed);
 
       // Open a specific week by its stable local id when routed as /capture/:id,
       // initialising the month + week + service FROM that period (not the current
@@ -231,6 +240,17 @@ export function CapturePage() {
           )}
         </div>
       </div>
+
+      {/* Bug 1: non-blocking alert when the server period refresh failed; local data still loads. */}
+      {periodRefreshFailed && (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+        >
+          Couldn&rsquo;t refresh from the server; showing data saved on this device.
+        </div>
+      )}
 
       {/* Bug 2: Inline alert when priest roster refresh failed. */}
       {priestRefreshError && (
