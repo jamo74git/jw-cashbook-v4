@@ -11,21 +11,56 @@ const mockStore = vi.hoisted(() => ({
   lineItemsError: null as { message: string } | null,
 }));
 
+// Hardened mock: .select(cols) records the requested column string and the resolver
+// returns a PostgREST-style "column ... does not exist" error whenever any requested
+// column is NOT in the real live-schema allow-list below. This makes the unit suite
+// fail if the production SELECT ever drifts back to non-existent columns (the exact
+// defect this fix addresses: captured_by_user_id / updated_at / created_at).
+const REAL_PERIOD_COLUMNS = new Set([
+  "id", "congregation_id", "year", "month", "week", "service", "status",
+  "submitted_by", "submitted_at", "audit_comment", "created_at", "expenses_total",
+  "elder_approval_comment", "requestor_comment", "week_key", "server_revision",
+  "capture_generation",
+]);
+const REAL_LINE_ITEM_COLUMNS = new Set([
+  "id", "period_id", "section", "officer_id", "item_type", "item_count", "amount",
+  "proof_status", "payment_type", "manual_reference", "receipt_number", "is_officer",
+  "transaction_date", "proof_reference", "approved",
+]);
+
+function firstUnknownColumn(table: string, cols: string): string | null {
+  const allow = table === "cashbook_period" ? REAL_PERIOD_COLUMNS : REAL_LINE_ITEM_COLUMNS;
+  const requested = cols.split(",").map((c) => c.trim()).filter(Boolean);
+  for (const c of requested) {
+    if (!allow.has(c)) return c;
+  }
+  return null;
+}
+
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     from: (table: string) => {
+      let colError: { message: string } | null = null;
       const b = {
-        select() { return b; },
+        select(cols?: string) {
+          const unknown = firstUnknownColumn(table, cols ?? "");
+          if (unknown) {
+            colError = { message: `column ${table}.${unknown} does not exist` };
+          }
+          return b;
+        },
         eq() { return b; },
         in() { return b; },
         then(resolve: (v: { data: unknown[]; error: { message: string } | null }) => void) {
           if (table === "cashbook_period") {
+            if (colError) return resolve({ data: [], error: colError });
             if (mockStore.periodsError) {
               return resolve({ data: [], error: mockStore.periodsError });
             }
             return resolve({ data: mockStore.periods, error: null });
           }
           if (table === "cashbook_line_item") {
+            if (colError) return resolve({ data: [], error: colError });
             if (mockStore.lineItemsError) {
               return resolve({ data: [], error: mockStore.lineItemsError });
             }
@@ -56,9 +91,8 @@ function makeServerPeriod(over: Partial<Record<string, unknown>> = {}): Record<s
     service: "AM",
     status: "Draft",
     submitted_at: null,
-    captured_by_user_id: "user-1",
+    submitted_by: "user-1",
     created_at: "2026-11-01T10:00:00Z",
-    updated_at: "2026-11-01T10:00:00Z",
     ...over,
   };
 }
@@ -79,7 +113,6 @@ function makeServerLineItem(over: Partial<Record<string, unknown>> = {}): Record
     transaction_date: "2026-11-01",
     proof_status: null,
     proof_reference: null,
-    created_at: "2026-11-01T10:00:00Z",
     ...over,
   };
 }
@@ -302,5 +335,63 @@ describe("syncPeriodsFromServer", () => {
       .equals("pending")
       .toArray();
     expect(pendingItems).toHaveLength(0);
+  });
+
+  it("maps submitted_by -> capturedByUserId (real column, not captured_by_user_id)", async () => {
+    mockStore.periods = [makeServerPeriod({ submitted_by: "secretary-9" })];
+    mockStore.lineItems = [];
+
+    const result = await syncPeriodsFromServer(CONG_ID);
+    expect(result.fetchSucceeded).toBe(true);
+
+    const p = await db.periods.where("naturalKey").equals(`${CONG_ID}|2026-11-W1|AM`).first();
+    expect(p?.capturedByUserId).toBe("secretary-9");
+  });
+});
+
+// Column-drift guard. The mock resolver errors on any requested column absent from the
+// real live schema, so the production SELECT in serverPeriodSync.ts is validated against
+// the real cashbook_period/cashbook_line_item columns by every test above. These tests
+// assert the guard itself is real: the corrected columns succeed, and the exact columns
+// that caused the fresh-device blank dashboard (captured_by_user_id / updated_at on
+// cashbook_period, created_at on cashbook_line_item) now yield fetchSucceeded:false.
+describe("serverPeriodSync column-drift guard", () => {
+  it("the corrected production SELECT succeeds against the real schema allow-list", async () => {
+    mockStore.periods = [makeServerPeriod()];
+    mockStore.lineItems = [makeServerLineItem()];
+
+    const result = await syncPeriodsFromServer(CONG_ID);
+    expect(result.fetchSucceeded).toBe(true);
+    expect(result.error).toBeUndefined();
+    expect(result.periodsUpserted).toBe(1);
+    expect(result.lineItemsUpserted).toBe(1);
+  });
+
+  it("requesting a non-existent cashbook_period column yields a fetch error", async () => {
+    const { createClient } = await import("@/lib/supabase/client");
+    const supabase = createClient();
+    const res = (await supabase
+      .from("cashbook_period")
+      .select("id, captured_by_user_id, updated_at")
+      .eq("congregation_id", CONG_ID)) as unknown as {
+      data: unknown[];
+      error: { message: string } | null;
+    };
+    expect(res.error).toBeTruthy();
+    expect(res.error?.message).toMatch(/does not exist/);
+  });
+
+  it("requesting a non-existent cashbook_line_item column yields a fetch error", async () => {
+    const { createClient } = await import("@/lib/supabase/client");
+    const supabase = createClient();
+    const res = (await supabase
+      .from("cashbook_line_item")
+      .select("id, created_at")
+      .in("period_id", ["srv-p1"])) as unknown as {
+      data: unknown[];
+      error: { message: string } | null;
+    };
+    expect(res.error).toBeTruthy();
+    expect(res.error?.message).toMatch(/does not exist/);
   });
 });

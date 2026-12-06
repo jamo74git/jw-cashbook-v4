@@ -51,9 +51,8 @@ interface ServerPeriod {
   service: "AM" | "PM";
   status: string;
   submitted_at: string | null;
-  captured_by_user_id: string | null;
+  submitted_by: string | null;
   created_at: string;
-  updated_at: string;
 }
 
 /** Raw shape returned by Supabase for cashbook_line_item rows. */
@@ -72,7 +71,6 @@ interface ServerLineItem {
   transaction_date: string | null;
   proof_status: string | null;
   proof_reference: string | null;
-  created_at: string;
 }
 
 /**
@@ -94,7 +92,7 @@ export async function syncPeriodsFromServer(
     .from("cashbook_period")
     .select(
       "id, congregation_id, year, month, week, week_key, service, status, " +
-        "submitted_at, captured_by_user_id, created_at, updated_at"
+        "submitted_at, submitted_by, created_at"
     )
     .eq("congregation_id", congregationId);
 
@@ -119,7 +117,7 @@ export async function syncPeriodsFromServer(
     .select(
       "id, period_id, section, is_officer, item_type, payment_type, officer_id, " +
         "amount, item_count, receipt_number, manual_reference, transaction_date, " +
-        "proof_status, proof_reference, created_at"
+        "proof_status, proof_reference"
     )
     .in("period_id", serverPeriodIds);
 
@@ -202,7 +200,7 @@ export async function syncPeriodsFromServer(
           status,
           submittedAt: sp.submitted_at,
           localStatus: "synced",
-          updatedAt: sp.updated_at ?? ts,
+          updatedAt: sp.created_at ?? ts,
         });
         periodsUpserted++;
       } else {
@@ -221,7 +219,7 @@ export async function syncPeriodsFromServer(
           service: sp.service as "AM" | "PM",
           status,
           submittedAt: sp.submitted_at,
-          capturedByUserId: sp.captured_by_user_id ?? "",
+          capturedByUserId: sp.submitted_by ?? "",
           requestorComment: null,
           elderApprovalComment: null,
           depositBlob: null,
@@ -230,7 +228,7 @@ export async function syncPeriodsFromServer(
           depositBankRef: null,
           localStatus: "synced",
           createdAt: sp.created_at ?? ts,
-          updatedAt: sp.updated_at ?? ts,
+          updatedAt: sp.created_at ?? ts,
           syncAttempts: 0,
           lastError: null,
           r0ConfirmedBy: null,
