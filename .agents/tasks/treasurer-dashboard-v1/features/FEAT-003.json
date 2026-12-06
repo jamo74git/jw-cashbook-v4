@@ -1,0 +1,25 @@
+{
+  "id": "FEAT-003",
+  "type": "fix",
+  "description": "FIX 3 — Capture priest roster, independent of dashboard loading. Make the Members picker strictly active-Priests-only, confirm the already-present roster-refresh-once-when-no-active-Priest-cached behaviour in CapturePage (refresh once online even when other officers are cached, preserve cache + offer Retry on failure, update the open form in place without losing entries, offline message when no Priests cached), and strengthen the regression test. Fully independent of FEAT-001 and FEAT-002 (different files: CashbookForm + CapturePage roster path).",
+  "status": "completed",
+  "steps": [
+    "In src/components/CashbookForm.tsx change the priests memo (approx line 132) from allOfficers.filter(o => o.rank === 'Priest') to allOfficers.filter(o => o.rank === 'Priest' && o.is_active) so the Members picker lists active Priests only. Confirm the Officers picker (pickerOfficers = allOfficers, approx line 553) already lists active Priests + Underdeacons and the offline 'No Priests cached' message (approx line 801) is present; leave those unchanged if already correct.",
+    "Confirm in src/capture/CapturePage.tsx that the init effect already: checks hasPriest = cachedOfficers.some(o => o.rank === 'Priest' && o.is_active); when online and no active Priest is cached, calls refreshReferenceCache once (even if Underdeacons are cached); on failure sets priestRefreshError, preserves the existing cache, and offers Retry (retryPriestRefresh); and that setOfficers updates the open CashbookForm in place (keyed by period.localId, no remount). Make no change unless a gap is found; if a gap is found, fix it minimally.",
+    "Extend src/capture/capturePage.priestRefresh.test.ts (same mock pattern: mock @/lib/supabase/client + fake-indexeddb) to assert: starting with only an Underdeacon cached, an online refresh returns a Priest and the Members filter (rank==='Priest' && is_active) sees exactly the Priest while the Officers filter sees both ranks; a failed refresh preserves the cached Underdeacon; a previously cached Priest stays selectable offline (no refresh attempted when offline)."
+  ],
+  "acceptance_criteria": [
+    "`npx vitest run src/capture/capturePage.priestRefresh.test.ts` passes, including the Members-only-Priest vs Officers-both-ranks assertion, the failed-refresh-preserves-cache case, and the offline-cached-Priest-selectable case.",
+    "The Members picker in CashbookForm lists only active Priests; the Officers picker lists active Priests and Underdeacons.",
+    "`npm run typecheck` 0 errors; `npm run test` green; `npm run lint` shows only the 1 pre-existing error + 6 warnings (no new ones); `npm run build` ok."
+  ],
+  "verification": [
+    "npx vitest run src/capture/capturePage.priestRefresh.test.ts",
+    "npm run typecheck",
+    "npm run test",
+    "npm run lint",
+    "npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "Step 1 DONE: src/components/CashbookForm.tsx line 132 priests memo now filters `o.rank === 'Priest' && o.is_active` (Members picker = active Priests only). Officers picker (pickerOfficers = allOfficers, line 553) unchanged and already lists active Priests + Underdeacons; offline 'No Priests cached' message present — both left as-is. Step 2: NO CHANGE NEEDED — src/capture/CapturePage.tsx init effect (around line 99) already: computes hasPriest = cachedOfficers.some(o => o.rank==='Priest' && o.is_active); when online && !hasPriest calls refreshReferenceCache() once (even with Underdeacons cached); on failure sets priestRefreshError, preserves cache, offers Retry via retryPriestRefresh (line 123); setOfficers updates the open form in place (CashbookForm keyed by period.localId, no remount). Step 3 DONE: extended src/capture/capturePage.priestRefresh.test.ts to 4 tests — (a) Underdeacon-only cache + online refresh returning active Priest, INACTIVE Priest and Underdeacon: Members filter (rank==='Priest' && is_active) sees exactly the active Priest (inactive excluded), Officers filter sees both active ranks; (b) failed refresh preserves cached Underdeacon; (c) offline with only Underdeacon = no refresh, cache intact; (d) NEW — offline with a previously cached active Priest stays selectable, no refresh attempted. Added membersFilter/officersFilter helpers and INACTIVE_PRIEST fixture. VERIFICATION (commit on feat/treasurer-dashboard-v1): targeted vitest 4/4 pass; npm run typecheck 0 errors; npm run test 264 pass (35 files, >=250 baseline); npm run lint = 1 pre-existing error (_params unused in src/db/captureRepo.ts) + 6 warnings, no new issues; npm run build ok. No schema/RLS/reseed/deploy/push; ProofLink.tsx whitespace-only change left untouched."
+}

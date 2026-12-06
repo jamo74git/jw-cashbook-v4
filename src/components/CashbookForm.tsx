@@ -129,7 +129,7 @@ export function CashbookForm({ period, role, officers, proofMandatory, onChanged
     const seen = new Set(officers.map((o) => o.id));
     return [...officers, ...addedInterim.filter((o) => !seen.has(o.id))];
   }, [officers, addedInterim]);
-  const priests = useMemo(() => allOfficers.filter((o) => o.rank === "Priest"), [allOfficers]);
+  const priests = useMemo(() => allOfficers.filter((o) => o.rank === "Priest" && o.is_active), [allOfficers]);
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
 

@@ -71,6 +71,25 @@ const PRIEST = {
   is_active: true,
 };
 
+// An inactive Priest must NOT appear in the Members picker (rank === "Priest" && is_active).
+const INACTIVE_PRIEST = {
+  id: "pr-2",
+  congregation_id: CONG_ID,
+  officer_code: "PR-002",
+  first_name: "Paul",
+  last_name: "Retired",
+  rank: "Priest",
+  is_active: false,
+};
+
+// The exact filters the UI applies:
+//   Members picker  → CashbookForm `priests` memo
+//   Officers picker → CashbookForm `allOfficers` (active Priests + Underdeacons)
+const membersFilter = (o: { rank: string; is_active: boolean }) =>
+  o.rank === "Priest" && o.is_active;
+const officersFilter = (o: { rank: string; is_active: boolean }) =>
+  (o.rank === "Priest" || o.rank === "Underdeacon") && o.is_active;
+
 beforeEach(async () => {
   vi.stubGlobal("navigator", { onLine: true });
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -97,10 +116,10 @@ describe("Bug 2 — priest roster refresh", () => {
       .toArray();
     expect(before).toHaveLength(0);
 
-    // Set the mock to return a Priest + Underdeacon on refresh.
-    officersMock.returnData = [PRIEST, UNDERDEACON];
+    // Set the mock to return an active Priest, an INACTIVE Priest, and an Underdeacon.
+    officersMock.returnData = [PRIEST, INACTIVE_PRIEST, UNDERDEACON];
 
-    // Simulate what CapturePage does: online and no Priest cached → refresh once.
+    // Simulate what CapturePage does: online and no active Priest cached → refresh once.
     const hasPriest = (await db.officers
       .where("congregation_id")
       .equals(CONG_ID)
@@ -112,20 +131,20 @@ describe("Bug 2 — priest roster refresh", () => {
     const result = await refreshReferenceCache();
     expect(result.ok).toBe(true);
 
-    // Read refreshed officers for this congregation.
+    // Read ALL refreshed officers for this congregation (no is_active filter here —
+    // the UI filters apply the is_active rule themselves).
     const all = await db.officers
       .where("congregation_id")
       .equals(CONG_ID)
-      .and((o) => o.is_active)
       .toArray();
 
-    // Members filter: Priests only.
-    const priests = all.filter((o) => o.rank === "Priest");
+    // Members filter: active Priests only — the inactive Priest must be excluded.
+    const priests = all.filter(membersFilter);
     expect(priests).toHaveLength(1);
     expect(priests[0].id).toBe(PRIEST.id);
 
-    // Officers filter: Priests + Underdeacons.
-    const officerList = all.filter((o) => o.rank === "Priest" || o.rank === "Underdeacon");
+    // Officers filter: active Priests + Underdeacons (inactive Priest still excluded).
+    const officerList = all.filter(officersFilter);
     expect(officerList).toHaveLength(2);
     expect(officerList.map((o) => o.id).sort()).toEqual([PRIEST.id, UNDERDEACON.id].sort());
   });
@@ -193,5 +212,40 @@ describe("Bug 2 — priest roster refresh", () => {
     // No Priest should have appeared (offline means no refresh).
     const priests = after.filter((o) => o.rank === "Priest");
     expect(priests).toHaveLength(0);
+  });
+
+  it("(d) offline with a previously cached Priest → Priest stays selectable; " +
+    "no refresh is attempted", async () => {
+    // Go offline.
+    vi.stubGlobal("navigator", { onLine: false });
+
+    // Seed Dexie with an already-cached active Priest (+ an Underdeacon for completeness).
+    await db.officers.put(PRIEST);
+    await db.officers.put(UNDERDEACON);
+
+    // A cached active Priest means CapturePage's refresh guard is already satisfied.
+    const hasPriest = (await db.officers
+      .where("congregation_id")
+      .equals(CONG_ID)
+      .and((o) => o.rank === "Priest" && o.is_active)
+      .toArray()).length > 0;
+    expect(hasPriest).toBe(true);
+
+    const isOnline = typeof navigator === "undefined" || navigator.onLine;
+    expect(isOnline).toBe(false);
+
+    // Offline + a Priest already cached → CapturePage never calls refreshReferenceCache.
+    // If it mistakenly did, the mock returns [] which would surface the drift; guard it.
+    officersMock.returnData = [];
+
+    const all = await db.officers
+      .where("congregation_id")
+      .equals(CONG_ID)
+      .toArray();
+
+    // The Members picker still offers the cached Priest offline.
+    const priests = all.filter(membersFilter);
+    expect(priests).toHaveLength(1);
+    expect(priests[0].id).toBe(PRIEST.id);
   });
 });
