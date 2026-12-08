@@ -301,3 +301,86 @@ FEAT-004; the new AAL2/approval + View-as suites all pass. `deno test` SKIPPED (
 this machine); `node tests/imports/check.mjs` not re-run (pglite not installed; unrelated to
 FEAT-004 logic).
 
+
+
+---
+
+# FEAT-005 — Per-District Microsoft Entra sign-in scaffolding ("District Setup")
+
+Project ref confirmed cwdyixafvylzgtpsfmwr (ACTIVE_HEALTHY, PG 17.11) read-only before applying.
+HARD MIGRATION GATE already satisfied in FEAT-001 (owner confirmed ref + fresh recovery point).
+Low-blast, additive migration (two new config tables + RLS + RPCs), same shape as the applied
+FEAT-003 super_admin_grant batch.
+
+## Batch 6 — migration `district_sso_scaffolding` (APPLIED, {"success":true})
+Contents (additive; no change to any existing table/function/policy):
+- public.sso_connections(id uuid pk default gen_random_uuid(), entra_tenant_id, idp_connection_ref,
+  status check pending|approved|disabled default pending, label, notes, created_by->auth.users, created_at).
+- public.district_sso_connections(district_id uuid pk->hierarchy_levels on delete cascade,
+  connection_id->sso_connections on delete set null, rollout_status check
+  pending|configuring|ready|enforced default pending, cutover_date date, enforced boolean NOT NULL
+  default FALSE, updated_by, updated_at). A connection MAY be shared by many Districts; access stays grant-scoped.
+- RLS enabled on both; restrictive super-admin-only SELECT policy each (is_super_admin((select auth.uid())),
+  initplan-safe); authenticated SELECT granted, insert/update/delete revoked; NO mutation policy.
+- public.my_district_entra_gate() SECURITY DEFINER, authenticated-executable — SELF-SCOPED probe
+  returning ONLY the caller's own enforced Districts (join ho_district_assignments) + approved ref.
+- SECURITY DEFINER management RPCs (service_role-only; each re-checks is_super_admin(p_actor) -> 42501):
+  sso_connection_list, district_sso_list, sso_connection_upsert, district_sso_set (also enforces a
+  District-node structural check).
+
+Rollback (run in the Supabase SQL editor — the MCP connector auto-cancels DROP):
+    drop function if exists public.district_sso_set(uuid, uuid, uuid, text, date, boolean);
+    drop function if exists public.sso_connection_upsert(uuid, uuid, text, text, text, text, text);
+    drop function if exists public.district_sso_list(uuid);
+    drop function if exists public.sso_connection_list(uuid);
+    drop function if exists public.my_district_entra_gate();
+    drop policy if exists district_sso_read_super on public.district_sso_connections;
+    drop policy if exists sso_connections_read_super on public.sso_connections;
+    drop table if exists public.district_sso_connections;
+    drop table if exists public.sso_connections;
+
+### get_advisors after batch 6 — NO new ERRORs (security + performance)
+Security: no ERRORs. ONE expected new WARN — authenticated_security_definer_function_executable now
+16 (was 15): the added one is public.my_district_entra_gate(). INTENTIONAL — authenticated must call
+it so the client gate (routeGuard.resolveAccess + authService reconnect) reads the caller's OWN
+enforced Districts; it is self-scoped and never reveals another District's config or another user's
+grant. The 4 management RPCs are service_role-only and do NOT appear (lockdown confirmed). The two
+new tables have RLS enabled WITH a restrictive SELECT policy, so add NO rls_enabled_no_policy finding.
+All other security findings identical to baseline.
+Performance: no ERRORs. Deltas (negligible, tiny empty config tables): unindexed_foreign_keys +3 INFO
+(district_sso_connections_connection_id_fkey, district_sso_connections_updated_by_fkey,
+sso_connections_created_by_fkey). auth_rls_initplan stays 18 — both new policies wrap auth.uid() in a
+subselect. unused_index / multiple_permissive_policies unchanged.
+
+## Authority lockdown verification (read-only grants) — PASS
+RLS enabled on both tables; 1 restrictive SELECT policy each. my_district_entra_gate
+authenticated-executable=true. sso_connection_list / district_sso_set authenticated-executable=false,
+service_role-executable=true. authenticated cannot INSERT into either table (false). Lockdown confirmed.
+
+## SYNTH-FEAT005 authority verification (single atomic DO block, RAISE-aborted — NOTHING persisted)
+Actor = demo HO 98e4791c-dfe3-4571-b8d5-bd3496acba7d, temporarily seeded super inside the aborted txn.
+Results: conn_created=t; district_sso_list returns 1+ District; enforced_default=f (GATED OFF by default);
+not_a_district_rejected=yes(22023) (structural check); nonsuper_denied=yes(42501). Post-run re-read:
+super_admins=0, sso_connections=0, district_sso_connections=0 (nothing persisted; demo data intact).
+
+## admin-write redeploy (authorised; CLI handoff — BLOCKER)
+admin-write gained four super-admin-only actions (list_sso_connections, upsert_sso_connection,
+list_district_sso, set_district_sso), each calling the re-checked RPCs. NOT redeployed via MCP — per
+FEAT-004, admin-write imports ../_shared/superadmin-auth.ts and must be deployed via the Supabase CLI
+(supabase functions deploy admin-write). Until redeployed the District Setup screen's reads/writes return
+the deployed function's "unknown action" error; the migration + client gate are already live-safe.
+
+## Local suite (every item, FEAT-005)
+typecheck 0 errors; lint baseline (1 pre-existing error _params + 6 warnings, no new findings); build ok.
+test = 293 passed / 2 failed — the 2 failures are the SAME pre-existing, unrelated
+src/db/captureRepo.banking.test.ts local-vs-UTC burial-date assertions documented under FEAT-004 (not
+touched here). The 13 new FEAT-005 tests (districtSso.test.ts + districtSsoGate.test.ts) all pass,
+including shared-tenant isolation and the resolveAccess-unchanged-when-nothing-enforced check.
+
+## BLOCKERS NEEDING THE USER (reported; independent work continued)
+1. Client Entra tenant details (Directory/tenant ID, app client ID + secret / SAML metadata, redirect URLs).
+2. Confirmation of the Supabase plan + provider routing (native Azure OAuth vs SSO/SAML).
+3. Enabling the auth provider (native dashboard action). Provider secrets stay in Auth config / Edge secrets only.
+4. admin-write CLI redeploy (above) to expose the four District Setup actions.
+Live Entra integration is PENDING; enforcement stays enforced=false per District until pilot acceptance +
+an agreed cutover date. See FEAT-005-entra-native-config.md for the full native checklist.
