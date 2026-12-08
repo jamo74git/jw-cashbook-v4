@@ -24,7 +24,11 @@ import { OverseerReview } from "@/review/OverseerReview";
 import { HOReview } from "@/review/HOReview";
 import { HOAdminLayout } from "@/ho/HOAdminLayout";
 import { ImportsScreen } from "@/ho/ImportsScreen";
+import { SuperAdminScreen } from "@/ho/SuperAdminScreen";
 import { AcceptInvitationPage } from "@/features/auth/AcceptInvitationPage";
+import { isCurrentUserSuperAdmin } from "@/lib/permissions";
+import { ViewAsProvider } from "@/lib/viewAs";
+import { ViewAsBanner } from "@/components/ViewAsBanner";
 import { UsersScreen } from "@/ho/UsersScreen";
 import { OfficersScreen } from "@/ho/OfficersScreen";
 import { CongregationsScreen } from "@/ho/CongregationsScreen";
@@ -81,6 +85,35 @@ function Protected({ area, children }: { area: "capture" | "admin" | "any"; chil
   return <>{children}</>;
 }
 
+/**
+ * Super-Admin-only route guard (FEAT-003). Grant-driven: the Morriscom Super Admin
+ * tier is a SEPARATE grant (public.super_admins), NOT a hierarchy role, so this is
+ * checked independently of the role matrix and of a user_hierarchy_access record.
+ * Fail-closed: not a super admin (or any error) -> /login. The server (admin-write
+ * gate + is_super_admin RLS/RPCs) remains the real authority.
+ */
+function SuperAdminProtected({ children }: { children: ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [ok, setOk] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    isCurrentUserSuperAdmin().then((v) => {
+      if (active) {
+        setOk(v);
+        setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (loading) return <Loading />;
+  if (!ok) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
 /** /admin is superseded by the HO review portal at /ho. Redirect so the old
  * placeholder never shows and any lingering /admin links land on the real screen. */
 function AdminHome() {
@@ -112,8 +145,10 @@ export function App() {
 
   return (
     <BrowserRouter>
+      <ViewAsProvider>
       <AppErrorBoundary>
       <Suspense fallback={<Loading />}>
+        <ViewAsBanner />
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
@@ -178,7 +213,6 @@ export function App() {
               <Route index element={<HOReview />} />
               <Route path="dashboard" element={<Navigate to="/ho" replace />} />
               <Route path="users" element={<UsersScreen />} />
-              <Route path="imports" element={<ImportsScreen />} />
               <Route path="officers" element={<OfficersScreen />} />
               <Route path="congregations" element={<CongregationsScreen />} />
               <Route path="hierarchy" element={<HierarchyScreen />} />
@@ -190,6 +224,21 @@ export function App() {
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
 
+          {/* Morriscom Super Admin tier (separate grant, ABOVE HO). Grant-gated,
+              independent of hierarchy access. Hosts super-admin management + the
+              Super-Admin-only DHO imports (moved off the HO admin.bulk_import cell). */}
+          <Route
+            path="/superadmin"
+            element={
+              <SuperAdminProtected>
+                <AppShell />
+              </SuperAdminProtected>
+            }
+          >
+            <Route index element={<SuperAdminScreen />} />
+            <Route path="imports" element={<ImportsScreen />} />
+          </Route>
+
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </Suspense>
@@ -197,6 +246,7 @@ export function App() {
       <RoleGuideHost />
       <ReloadPrompt />
       </AppErrorBoundary>
+      </ViewAsProvider>
     </BrowserRouter>
   );
 }

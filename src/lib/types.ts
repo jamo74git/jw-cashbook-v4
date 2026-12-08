@@ -73,6 +73,9 @@ export const AUDIT_ACTION_TYPES = [
   "MONTH_SUBMIT_TO_HO",
   "CORRECTION",
   "UNLOCK",
+  // View-as-role (FEAT-003): logged under the operator's REAL identity on enter/exit.
+  "VIEW_AS_ENTER",
+  "VIEW_AS_EXIT",
 ] as const;
 
 export type AuditActionType = (typeof AUDIT_ACTION_TYPES)[number];

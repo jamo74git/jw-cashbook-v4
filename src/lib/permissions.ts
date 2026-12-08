@@ -327,6 +327,63 @@ export async function logAuditAction(params: {
   });
 }
 
+// ─── Morriscom Super Admin grant (a tier ABOVE HO) ──────────────────────────
+//
+// The Super Admin tier is a SEPARATE grant (public.super_admins), NOT a hierarchy
+// role, so it is not part of the role-based PERMISSIONS matrix. Client gating for
+// Super-Admin-only surfaces (DHO imports, super-admin management, View-as) is
+// grant-driven: resolve the grant from the backend. RLS on super_admins means a
+// non-super user reads zero rows (fail-closed false); the real authority is the
+// server (admin-write HO-OR-super gate + in-RPC is_super_admin re-checks).
+
+/**
+ * Is the currently signed-in user an active Morriscom Super Admin?
+ * Grant-driven (reads public.super_admins under RLS). Fail-closed: any error or no
+ * row resolves to false. Never a role-string comparison.
+ */
+export async function isCurrentUserSuperAdmin(): Promise<boolean> {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return false;
+  const { data, error } = await supabase
+    .from("super_admins")
+    .select("user_id")
+    .eq("user_id", user.id)
+    .eq("status", "active")
+    .maybeSingle();
+  if (error) return false;
+  return !!data;
+}
+
+// ─── View-as-role (FEAT-003) ─────────────────────────────────────────────────
+//
+// A temporary, read-only client lens for a Super Admin operator. It only NARROWS
+// the UI to a chosen role's view; it NEVER elevates, because Supabase RLS and the
+// admin-write gate stay bound to the operator's REAL identity — the lens changes
+// what the UI shows, not what the server will return or accept. Entry and exit are
+// audited under the operator's real identity via logAuditAction (VIEW_AS_ENTER /
+// VIEW_AS_EXIT).
+
+/**
+ * Roles an operator may view as. Everything except HO — HO is the administrator
+ * lens the operator already has, and the point of View-as is to preview the
+ * narrower field/review roles. Routed off the role list, not a hardcoded check.
+ */
+export function viewableAsRoles(): Role[] {
+  return (["Apostle", "Overseer", "Elder", "Chairperson", "Treasurer", "Auditor", "Secretary"] as Role[]);
+}
+
+/**
+ * Compute the effective UI role: the View-as role when one is active, otherwise the
+ * operator's real role. UI gates (hasPermission/getPermission/isTotalsOnly) should
+ * consume this so the lens narrows the UI consistently through the matrix.
+ */
+export function effectiveRole(realRole: Role, viewAsRole: Role | null): Role {
+  return viewAsRole ?? realRole;
+}
+
 // ─── HO District Segregation ────────────────────────────────────────────────
 
 /**

@@ -39,4 +39,16 @@ export const adminApi = {
   updateOverseershipSage: (p: Record<string, unknown>) => invoke("update_overseership_sage", p),
   createHierarchy: (p: Record<string, unknown>) => invoke("create_hierarchy", p),
   updateHierarchy: (p: Record<string, unknown>) => invoke("update_hierarchy", p),
+  // Super-admin management (separate path; admin-write RPCs re-check is_super_admin).
+  listSuperAdmins: () => invoke<{ super_admins: SuperAdminRow[] }>("list_super_admins", {}),
+  grantSuperAdmin: (p: { user_id: string; notes?: string }) => invoke("grant_super_admin", p),
+  revokeSuperAdmin: (p: { user_id: string }) => invoke("revoke_super_admin", p),
 };
+
+export interface SuperAdminRow {
+  user_id: string;
+  status: string;
+  approved_by: string | null;
+  created_at: string;
+  notes: string | null;
+}

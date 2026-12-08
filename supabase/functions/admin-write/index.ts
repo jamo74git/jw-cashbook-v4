@@ -1,13 +1,17 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Supabase Edge Function: admin-write (Deno)
-// Privileged HO-only writer. Replaces the Next.js /api/admin/* routes and preserves
-// the EXACT authorization gate (Req 9, steering "Privileged Route Checklist"):
+// Privileged writer for Head Office AND the Morriscom Super Admin tier (a separate
+// grant ABOVE HO that inherits HO capabilities). Replaces the Next.js /api/admin/*
+// routes and preserves the EXACT authorization gate (Req 9, steering "Privileged
+// Route Checklist"):
 //   service-role key present (else 500)
 //   -> Authorization: Bearer <token> (else 401)
 //   -> resolve user via auth.getUser (else 401)
-//   -> active user_hierarchy_access with role 'HO' (else 403)
+//   -> active user_hierarchy_access role 'HO' OR is_super_admin(uid) (else 403)
 //   -> validate required body fields (else 400)
 //   -> perform write with the service-role client (bypasses RLS)
+// Super-admin MANAGEMENT actions (list/grant/revoke_super_admin) are a SEPARATE path
+// whose RPCs re-check is_super_admin(p_actor) and are never reachable by an HO.
 // The service-role key lives ONLY in the Edge Function runtime, never the client.
 //
 // Action router — ports the seven handlers from the original /api/admin/* routes
@@ -257,6 +261,36 @@ async function updateOverseershipSage(admin: SupabaseClient, callerId: string, b
   return json({ success: true });
 }
 
+// ── Super-admin management (SEPARATE path; each RPC re-checks is_super_admin) ──
+// An HO passes the gate above as HO, but these RPCs raise 42501 (-> 403) unless the
+// caller is itself an active super admin, so an HO can never see or manage super admins.
+
+async function listSuperAdmins(admin: SupabaseClient, callerId: string): Promise<Response> {
+  const { data, error } = await admin.rpc("super_admin_list", { p_actor: callerId });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ super_admins: data ?? [] });
+}
+
+async function grantSuperAdmin(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { user_id } = body;
+  if (!user_id) return json({ error: "user_id required" }, 400);
+  const { error } = await admin.rpc("super_admin_grant", {
+    p_actor: callerId,
+    p_user_id: user_id,
+    p_notes: body.notes ?? null,
+  });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true });
+}
+
+async function revokeSuperAdmin(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { user_id } = body;
+  if (!user_id) return json({ error: "user_id required" }, 400);
+  const { error } = await admin.rpc("super_admin_revoke", { p_actor: callerId, p_user_id: user_id });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true });
+}
+
 async function createHierarchy(admin: SupabaseClient, body: any): Promise<Response> {
   const { name, code, level_type, parent_id } = body;
   if (!name || !code || !level_type) return json({ error: "name, code, level_type required" }, 400);
@@ -307,7 +341,11 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Unauthorized" }, 401);
   }
 
-  // 4) Caller must have an active HO access record.
+  // 4) Caller must have an active HO access record OR be a Morriscom Super Admin.
+  //    The Super Admin tier (separate grant, NOT a hierarchy role) sits ABOVE HO and
+  //    inherits all HO capabilities. Super-admin MANAGEMENT actions live on a separate
+  //    path below and are re-checked in-RPC (is_super_admin), so an HO that passes this
+  //    gate as HO still cannot manage super admins.
   const { data: access } = await supabaseAdmin
     .from("user_hierarchy_access")
     .select("role")
@@ -315,7 +353,13 @@ Deno.serve(async (req: Request) => {
     .eq("status", "active")
     .limit(1)
     .maybeSingle();
-  if (!access || (access as any).role !== "HO") {
+  const isHO = !!access && (access as any).role === "HO";
+  let isSuper = false;
+  if (!isHO) {
+    const { data: superFlag } = await supabaseAdmin.rpc("is_super_admin", { uid: userData.user.id });
+    isSuper = superFlag === true;
+  }
+  if (!isHO && !isSuper) {
     return json({ error: "Forbidden" }, 403);
   }
 
@@ -345,6 +389,12 @@ Deno.serve(async (req: Request) => {
         return await updateCongregation(supabaseAdmin, userData.user.id, payload);
       case "update_overseership_sage":
         return await updateOverseershipSage(supabaseAdmin, userData.user.id, payload);
+      case "list_super_admins":
+        return await listSuperAdmins(supabaseAdmin, userData.user.id);
+      case "grant_super_admin":
+        return await grantSuperAdmin(supabaseAdmin, userData.user.id, payload);
+      case "revoke_super_admin":
+        return await revokeSuperAdmin(supabaseAdmin, userData.user.id, payload);
       case "create_hierarchy":
         return await createHierarchy(supabaseAdmin, payload);
       case "update_hierarchy":

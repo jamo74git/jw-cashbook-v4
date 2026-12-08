@@ -7,29 +7,39 @@
 
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { getUserAccess, hasPermission } from "@/lib/permissions";
+import { getUserAccess, hasPermission, isCurrentUserSuperAdmin } from "@/lib/permissions";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import type { Role, UserHierarchyAccess } from "@/lib/types";
 
 const NAV: { to: string; label: string; end?: boolean }[] = [
   { to: "/ho", label: "Dashboard", end: true },
   { to: "/ho/users", label: "User Management" },
-  { to: "/ho/imports", label: "DHO Imports" },
   { to: "/ho/officers", label: "Officer Management" },
   { to: "/ho/congregations", label: "Congregations" },
   { to: "/ho/hierarchy", label: "Hierarchy / Apostleships" },
   { to: "/ho/sage", label: "Sage Settings" },
 ];
 
+// Super-Admin-only links. Rendered only when the signed-in user holds the Morriscom
+// Super Admin grant (grant-driven via isCurrentUserSuperAdmin, NOT a role-string or
+// the HO admin.bulk_import matrix cell). DHO Imports lives behind the Super-Admin-only
+// /superadmin route, not under /ho.
+const SUPER_ADMIN_NAV: { to: string; label: string }[] = [
+  { to: "/superadmin", label: "Super Admin" },
+  { to: "/superadmin/imports", label: "DHO Imports" },
+];
+
 export function HOAdminLayout() {
   const online = useOnlineStatus();
   const [access, setAccess] = useState<UserHierarchyAccess | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isSuper, setIsSuper] = useState(false);
   const [open, setOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 768);
 
   useEffect(() => {
     let active = true;
     getUserAccess().then((a) => { if (active) { setAccess(a); setLoading(false); } });
+    isCurrentUserSuperAdmin().then((v) => { if (active) setIsSuper(v); });
     return () => { active = false; };
   }, []);
 
@@ -57,6 +67,22 @@ export function HOAdminLayout() {
               {n.label}
             </NavLink>
           ))}
+          {isSuper && (
+            <>
+              <p className="px-3 pt-4 pb-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Morriscom</p>
+              {SUPER_ADMIN_NAV.map((n) => (
+                <NavLink
+                  key={n.to}
+                  to={n.to}
+                  end
+                  onClick={() => { if (typeof window !== "undefined" && window.innerWidth < 768) setOpen(false); }}
+                  className={({ isActive }) => `block rounded-md px-3 py-2 text-sm transition-colors ${isActive ? "bg-primary text-primary-foreground font-medium" : "hover:bg-muted"}`}
+                >
+                  {n.label}
+                </NavLink>
+              ))}
+            </>
+          )}
         </nav>
       </aside>
 
