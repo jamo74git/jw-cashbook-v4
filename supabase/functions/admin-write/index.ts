@@ -458,11 +458,18 @@ Deno.serve(async (req: Request) => {
   //    non-HO) must present an aal2, MFA-verified session, INCLUDING when exercising
   //    inherited HO authority. A plain HO (not a Super Admin) is unchanged. The `aal`
   //    claim is read from the token already verified by auth.getUser above.
+  // FEAT-006 — grant-date enforcement: the access row must be active AND within its
+  // effective window (start_date <= now AND (end_date is null OR end_date >= now)). An
+  // open-ended grant (null end_date) stays valid. This mirrors the in-RPC predicate used
+  // by every privileged SECURITY DEFINER function, so authority is consistent everywhere.
+  const nowIso = new Date().toISOString();
   const { data: access } = await supabaseAdmin
     .from("user_hierarchy_access")
     .select("role")
     .eq("user_id", userData.user.id)
     .eq("status", "active")
+    .lte("start_date", nowIso)
+    .or(`end_date.is.null,end_date.gte.${nowIso}`)
     .limit(1)
     .maybeSingle();
   const isHO = !!access && (access as any).role === "HO";

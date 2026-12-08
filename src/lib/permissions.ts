@@ -162,11 +162,19 @@ export async function getUserAccess(): Promise<UserHierarchyAccess | null> {
 
   if (!user) return null;
 
+// FEAT-006 — align the client access resolver to the same grant-date window used by
+// admin-write and every privileged RPC: active AND start_date <= now AND
+// (end_date is null OR end_date >= now). Open-ended grants (null end_date) stay valid.
+// NOTE: this is a convenience/UI gate only — Supabase RLS remains the authority; a
+// future/expired/revoked grant is still cut off server-side regardless of this check.
+const nowIso = new Date().toISOString();
 const { data } = await supabase
   .from("user_hierarchy_access")
   .select("*")
   .eq("user_id", user.id)
   .eq("status", "active")
+  .lte("start_date", nowIso)
+  .or(`end_date.is.null,end_date.gte.${nowIso}`)
   .limit(1)
   .maybeSingle(); // no order
 
