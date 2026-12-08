@@ -14,6 +14,7 @@ import type { Role, UserHierarchyAccess } from "@/lib/types";
 const NAV: { to: string; label: string; end?: boolean }[] = [
   { to: "/ho", label: "Dashboard", end: true },
   { to: "/ho/users", label: "User Management" },
+  { to: "/ho/imports", label: "DHO Imports" },
   { to: "/ho/officers", label: "Officer Management" },
   { to: "/ho/congregations", label: "Congregations" },
   { to: "/ho/hierarchy", label: "Hierarchy / Apostleships" },

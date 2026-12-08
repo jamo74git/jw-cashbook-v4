@@ -1,5 +1,5 @@
 # Supabase project configuration (Edge Functions).
-# Both functions perform their own authorization internally, so JWT verification is
+# The two legacy functions perform authorization internally, so JWT verification is
 # disabled at the gateway (verify-turnstile runs pre-auth at login; admin-write does
 # its own Bearer + HO-role gate). See each function's index.ts.
 
@@ -10,3 +10,14 @@ verify_jwt = false
 
 [functions.admin-write]
 verify_jwt = false
+
+# These functions also verify the signed-in user and DHO scope in code and SQL.
+
+[functions.import-congregations]
+verify_jwt = true
+
+[functions.import-officers]
+verify_jwt = true
+
+[functions.import-users]
+verify_jwt = true

@@ -23,6 +23,8 @@ import { ChairpersonDashboard } from "@/chairperson/ChairpersonDashboard";
 import { OverseerReview } from "@/review/OverseerReview";
 import { HOReview } from "@/review/HOReview";
 import { HOAdminLayout } from "@/ho/HOAdminLayout";
+import { ImportsScreen } from "@/ho/ImportsScreen";
+import { AcceptInvitationPage } from "@/features/auth/AcceptInvitationPage";
 import { UsersScreen } from "@/ho/UsersScreen";
 import { OfficersScreen } from "@/ho/OfficersScreen";
 import { CongregationsScreen } from "@/ho/CongregationsScreen";
@@ -115,6 +117,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
 
           <Route
             path="/capture"
@@ -175,6 +178,7 @@ export function App() {
               <Route index element={<HOReview />} />
               <Route path="dashboard" element={<Navigate to="/ho" replace />} />
               <Route path="users" element={<UsersScreen />} />
+              <Route path="imports" element={<ImportsScreen />} />
               <Route path="officers" element={<OfficersScreen />} />
               <Route path="congregations" element={<CongregationsScreen />} />
               <Route path="hierarchy" element={<HierarchyScreen />} />
