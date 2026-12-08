@@ -43,6 +43,15 @@ export const adminApi = {
   listSuperAdmins: () => invoke<{ super_admins: SuperAdminRow[] }>("list_super_admins", {}),
   grantSuperAdmin: (p: { user_id: string; notes?: string }) => invoke("grant_super_admin", p),
   revokeSuperAdmin: (p: { user_id: string }) => invoke("revoke_super_admin", p),
+  // MFA + independent-approval workflow (FEAT-004). A DIFFERENT super admin must
+  // approve; the server enforces approver != operator and (for super callers) aal2.
+  listSuperAdminApprovals: () => invoke<{ approvals: SuperAdminApprovalRow[] }>("list_super_admin_approvals", {}),
+  beginSuperAdminActivation: (p: { user_id: string; notes?: string }) => invoke<{ approval_id: string }>("begin_super_admin_activation", p),
+  approveSuperAdminActivation: (p: { approval_id: string }) => invoke("approve_super_admin_activation", p),
+  beginSuperAdminFactorReset: (p: { user_id: string }) => invoke<{ approval_id: string }>("begin_super_admin_factor_reset", p),
+  approveSuperAdminFactorReset: (p: { approval_id: string }) => invoke("approve_super_admin_factor_reset", p),
+  beginSuperAdminRevocation: (p: { user_id: string }) => invoke<{ approval_id: string }>("begin_super_admin_revocation", p),
+  approveSuperAdminRevocation: (p: { approval_id: string }) => invoke("approve_super_admin_revocation", p),
 };
 
 export interface SuperAdminRow {
@@ -51,4 +60,14 @@ export interface SuperAdminRow {
   approved_by: string | null;
   created_at: string;
   notes: string | null;
+}
+
+export interface SuperAdminApprovalRow {
+  id: string;
+  operator_id: string;
+  approver_id: string | null;
+  kind: "activation" | "factor_reset" | "revocation";
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+  decided_at: string | null;
 }

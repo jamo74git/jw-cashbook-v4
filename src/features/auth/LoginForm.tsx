@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createClient } from "@/lib/supabase/client";
-import { getDashboardRoute } from "@/lib/permissions";
+import { getDashboardRoute, mySuperAdminGrantStatus } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Turnstile } from "@/components/Turnstile";
 import { turnstileFailureMessage } from "@/lib/auth/turnstile";
+import { SuperAdminLockNotice } from "@/features/auth/SuperAdminLockNotice";
 import type { Role, HierarchyLevel } from "@/lib/types";
 
 export interface AuthenticatedContext {
@@ -41,6 +42,11 @@ export function LoginForm({ onAuthenticated }: LoginFormProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  // Super Admin sign-in lock (FEAT-004): set when the operator's grant is pending/
+  // suspended so their Super Admin access is clearly flagged as locked before they
+  // proceed with their normal role access.
+  const [lock, setLock] = useState<"pending" | "suspended" | null>(null);
+  const [proceed, setProceed] = useState<(() => void) | null>(null);
 
   const siteKey = import.meta.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
@@ -124,26 +130,43 @@ export function LoginForm({ onAuthenticated }: LoginFormProps) {
       }
     }
 
-    setLoading(false);
     const role = access.role as Role;
 
-    // Hand off to the parent for optional PIN setup, or route to the dashboard.
-    if (onAuthenticated) {
-      onAuthenticated({
-        userId: data.user.id,
-        email: email.trim(),
-        password,
-        role,
-        turnstileToken,
-        congregationId: (access.congregation_id as string | null) ?? null,
-        hierarchyId: (access.hierarchy_id as string | null) ?? null,
-        scopeLevel: (access.scope_level as HierarchyLevel) ?? "Congregation",
-        accessStartDate: (access.start_date as string | null) ?? null,
-        accessEndDate: (access.end_date as string | null) ?? null,
-      });
-    } else {
-      navigate(getDashboardRoute(role));
+    // Resolve how to continue once (PIN setup hand-off, or route to the dashboard).
+    const continueSignIn = () => {
+      if (onAuthenticated) {
+        onAuthenticated({
+          userId: data.user.id,
+          email: email.trim(),
+          password,
+          role,
+          turnstileToken,
+          congregationId: (access.congregation_id as string | null) ?? null,
+          hierarchyId: (access.hierarchy_id as string | null) ?? null,
+          scopeLevel: (access.scope_level as HierarchyLevel) ?? "Congregation",
+          accessStartDate: (access.start_date as string | null) ?? null,
+          accessEndDate: (access.end_date as string | null) ?? null,
+        });
+      } else {
+        navigate(getDashboardRoute(role));
+      }
+    };
+
+    // Super Admin lock (FEAT-004): a pending/suspended operator is told their Super
+    // Admin access is locked (MFA + approval outstanding) before proceeding. Normal
+    // (non-super) users get 'none' here and continue without interruption.
+    const grantStatus = await mySuperAdminGrantStatus();
+    setLoading(false);
+    if (grantStatus === "pending" || grantStatus === "suspended") {
+      setProceed(() => continueSignIn);
+      setLock(grantStatus);
+      return;
     }
+    continueSignIn();
+  }
+
+  if (lock && proceed) {
+    return <SuperAdminLockNotice status={lock} onContinue={proceed} />;
   }
 
   return (

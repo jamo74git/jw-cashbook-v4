@@ -76,6 +76,11 @@ export const AUDIT_ACTION_TYPES = [
   // View-as-role (FEAT-003): logged under the operator's REAL identity on enter/exit.
   "VIEW_AS_ENTER",
   "VIEW_AS_EXIT",
+  // Super Admin MFA + independent-approval workflow (FEAT-004): logged under the
+  // approving operator's REAL identity.
+  "SUPER_ADMIN_APPROVE_ACTIVATION",
+  "SUPER_ADMIN_FACTOR_RESET",
+  "SUPER_ADMIN_REVOKE",
 ] as const;
 
 export type AuditActionType = (typeof AUDIT_ACTION_TYPES)[number];

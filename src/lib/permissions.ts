@@ -357,6 +357,27 @@ export async function isCurrentUserSuperAdmin(): Promise<boolean> {
   return !!data;
 }
 
+/**
+ * Super Admin grant lifecycle status for the CURRENTLY signed-in user (FEAT-004).
+ * Grant-driven via the SELF-ONLY SECURITY DEFINER probe public.my_super_admin_status(),
+ * which returns only the caller's own status — so it never reveals another user's
+ * grant and HO still cannot enumerate Super Admins. Fail-closed: any error -> 'none'.
+ * Used for sign-in copy telling a pending/suspended operator their access is locked.
+ */
+export type SuperAdminGrantStatus = "none" | "pending" | "active" | "suspended" | "revoked";
+
+export async function mySuperAdminGrantStatus(): Promise<SuperAdminGrantStatus> {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return "none";
+  const { data, error } = await supabase.rpc("my_super_admin_status");
+  if (error || typeof data !== "string") return "none";
+  const known: SuperAdminGrantStatus[] = ["none", "pending", "active", "suspended", "revoked"];
+  return (known as string[]).includes(data) ? (data as SuperAdminGrantStatus) : "none";
+}
+
 // ─── View-as-role (FEAT-003) ─────────────────────────────────────────────────
 //
 // A temporary, read-only client lens for a Super Admin operator. It only NARROWS

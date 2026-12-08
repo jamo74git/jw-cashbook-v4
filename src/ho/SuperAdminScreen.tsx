@@ -7,11 +7,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { adminApi, type SuperAdminRow } from "@/ho/adminApi";
-import { getDashboardRoute, viewableAsRoles } from "@/lib/permissions";
+import { adminApi, type SuperAdminRow, type SuperAdminApprovalRow } from "@/ho/adminApi";
+import { getDashboardRoute, viewableAsRoles, logAuditAction } from "@/lib/permissions";
+import { createClient } from "@/lib/supabase/client";
 import { useViewAs } from "@/lib/viewAsContext";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
-import type { Role } from "@/lib/types";
+import { MfaEnrollment } from "@/features/auth/MfaEnrollment";
+import type { Role, AuditActionType } from "@/lib/types";
 
 export function SuperAdminScreen() {
   const online = useOnlineStatus();
@@ -19,6 +21,8 @@ export function SuperAdminScreen() {
   const { enter } = useViewAs();
 
   const [rows, setRows] = useState<SuperAdminRow[]>([]);
+  const [approvals, setApprovals] = useState<SuperAdminApprovalRow[]>([]);
+  const [operatorId, setOperatorId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -31,9 +35,15 @@ export function SuperAdminScreen() {
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    const res = await adminApi.listSuperAdmins();
-    if (!res.ok) setError(res.error ?? "Could not load super admins.");
-    else setRows(res.data?.super_admins ?? []);
+    const { data: { user } } = await createClient().auth.getUser();
+    setOperatorId(user?.id ?? null);
+    const [listRes, apprRes] = await Promise.all([
+      adminApi.listSuperAdmins(),
+      adminApi.listSuperAdminApprovals(),
+    ]);
+    if (!listRes.ok) setError(listRes.error ?? "Could not load super admins.");
+    else setRows(listRes.data?.super_admins ?? []);
+    if (apprRes.ok) setApprovals(apprRes.data?.approvals ?? []);
     setLoading(false);
   }, []);
 
@@ -41,6 +51,16 @@ export function SuperAdminScreen() {
     if (online) void load();
     else setLoading(false);
   }, [online, load]);
+
+  // Audit under the APPROVING operator's REAL identity (never a silent override).
+  async function audit(actionType: AuditActionType, entityId: string, comment: string) {
+    if (!operatorId) return;
+    try {
+      await logAuditAction({ userId: operatorId, actionType, entityType: "super_admin", entityId, comment });
+    } catch {
+      // Non-blocking: the privileged action already succeeded server-side.
+    }
+  }
 
   async function grant() {
     if (!newUserId.trim() || busy) return;
@@ -67,6 +87,73 @@ export function SuperAdminScreen() {
     if (!res.ok) setError(res.error ?? "Revoke failed.");
     else {
       setStatus("Super Admin revoked.");
+      await load();
+    }
+    setBusy(false);
+  }
+
+  async function beginActivation() {
+    if (!newUserId.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    setStatus("");
+    const res = await adminApi.beginSuperAdminActivation({ user_id: newUserId.trim(), notes: newNotes.trim() || undefined });
+    if (!res.ok) setError(res.error ?? "Could not request activation.");
+    else {
+      setStatus("Activation requested. A different Super Admin must approve it.");
+      setNewUserId("");
+      setNewNotes("");
+      await load();
+    }
+    setBusy(false);
+  }
+
+  async function beginFactorReset(userId: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setStatus("");
+    const res = await adminApi.beginSuperAdminFactorReset({ user_id: userId });
+    if (!res.ok) setError(res.error ?? "Could not start factor recovery.");
+    else {
+      await audit("SUPER_ADMIN_FACTOR_RESET", userId, "Began factor recovery (operator suspended)");
+      setStatus("Factor recovery started. The operator is suspended until a different Super Admin approves.");
+      await load();
+    }
+    setBusy(false);
+  }
+
+  async function beginRevocation(userId: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setStatus("");
+    const res = await adminApi.beginSuperAdminRevocation({ user_id: userId });
+    if (!res.ok) setError(res.error ?? "Could not request revocation.");
+    else {
+      setStatus("Revocation requested. A different Super Admin must approve it.");
+      await load();
+    }
+    setBusy(false);
+  }
+
+  async function approve(row: SuperAdminApprovalRow) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setStatus("");
+    const res =
+      row.kind === "activation" ? await adminApi.approveSuperAdminActivation({ approval_id: row.id })
+      : row.kind === "factor_reset" ? await adminApi.approveSuperAdminFactorReset({ approval_id: row.id })
+      : await adminApi.approveSuperAdminRevocation({ approval_id: row.id });
+    if (!res.ok) setError(res.error ?? "Approval failed.");
+    else {
+      const action: AuditActionType =
+        row.kind === "activation" ? "SUPER_ADMIN_APPROVE_ACTIVATION"
+        : row.kind === "factor_reset" ? "SUPER_ADMIN_FACTOR_RESET"
+        : "SUPER_ADMIN_REVOKE";
+      await audit(action, row.operator_id, `Approved ${row.kind} (approval ${row.id})`);
+      setStatus(`Approved ${row.kind}.`);
       await load();
     }
     setBusy(false);
@@ -124,14 +211,32 @@ export function SuperAdminScreen() {
                   <td className="py-1 pr-2">{r.notes ?? ""}</td>
                   <td className="py-1">
                     {r.status === "active" && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => { void revoke(r.user_id); }}
-                        className="rounded border px-2 py-0.5 text-xs hover:bg-muted"
-                      >
-                        Revoke
-                      </button>
+                      <span className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => { void beginFactorReset(r.user_id); }}
+                          className="rounded border px-2 py-0.5 text-xs hover:bg-muted"
+                        >
+                          Recover factor
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => { void beginRevocation(r.user_id); }}
+                          className="rounded border px-2 py-0.5 text-xs hover:bg-muted"
+                        >
+                          Request revoke
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => { void revoke(r.user_id); }}
+                          className="rounded border px-2 py-0.5 text-xs hover:bg-muted"
+                        >
+                          Revoke now
+                        </button>
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -140,6 +245,50 @@ export function SuperAdminScreen() {
           </table>
         )}
       </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">Pending approvals</h2>
+        <p className="text-xs text-muted-foreground">
+          Activation, factor recovery and revocation each need a SECOND Super Admin to approve. You cannot
+          approve your own request — the server rejects it.
+        </p>
+        {approvals.filter((a) => a.status === "pending").length === 0 ? (
+          <p className="text-sm text-muted-foreground">No pending approvals.</p>
+        ) : (
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b">
+                <th className="py-1 pr-2">Operator</th>
+                <th className="py-1 pr-2">Kind</th>
+                <th className="py-1 pr-2">Requested</th>
+                <th className="py-1" />
+              </tr>
+            </thead>
+            <tbody>
+              {approvals.filter((a) => a.status === "pending").map((a) => (
+                <tr key={a.id} className="border-b">
+                  <td className="py-1 pr-2 font-mono">{a.operator_id}</td>
+                  <td className="py-1 pr-2">{a.kind}</td>
+                  <td className="py-1 pr-2">{new Date(a.created_at).toLocaleString()}</td>
+                  <td className="py-1">
+                    <button
+                      type="button"
+                      disabled={busy || a.operator_id === operatorId}
+                      title={a.operator_id === operatorId ? "You cannot approve your own request" : undefined}
+                      onClick={() => { void approve(a); }}
+                      className="rounded border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
+                    >
+                      Approve
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <MfaEnrollment />
 
       <section className="space-y-2">
         <h2 className="text-sm font-semibold">Grant Super Admin</h2>
@@ -169,12 +318,25 @@ export function SuperAdminScreen() {
           <button
             type="button"
             disabled={busy || !newUserId.trim()}
+            onClick={() => { void beginActivation(); }}
+            className="rounded border px-3 py-1.5 text-xs hover:bg-muted"
+          >
+            Request activation
+          </button>
+          <button
+            type="button"
+            disabled={busy || !newUserId.trim()}
             onClick={() => { void grant(); }}
             className="rounded border px-3 py-1.5 text-xs hover:bg-muted"
           >
-            Grant
+            Grant now
           </button>
         </div>
+        <p className="text-[11px] text-muted-foreground">
+          <strong>Request activation</strong> registers a pending operator and opens an approval for a second
+          Super Admin — the MFA + independent-approval path for new operators. <strong>Grant now</strong> is the
+          controlled project-owner path for the first operator.
+        </p>
       </section>
 
       <section className="space-y-2">
