@@ -6,11 +6,13 @@
 
 ---
 
-## CURRENT STATE  (as of 2026-11-27)
+## CURRENT STATE  (as of 2026-11-28)
 
 **Repo / branch**
 - Repo: `github.com/jamo74git/jw-cashbook-v4` (also OneDrive-synced).
-- Working branch: `feat/treasurer-dashboard-v1`, pushed tip = `9408e938` (continuity log commit); upstream tracking is set. Local tip is `44c527dd` (Bug 2 fix) — NOT pushed. Use `git log` to confirm.
+- Working branch: `feat/treasurer-dashboard-v1`. Pushed tip = `8615ea15` (origin). Local tip is
+  `dd3c5ebb` (admin-write HO User Management fix) — **NOT pushed**; user must push to deploy the
+  Vercel Preview for UI UAT. Use `git log` to confirm.
 - `main` = `d34a3f51` (older Node build; it is the Vercel **Production** branch).
 - Pre-production. App has NOT launched. First demo: **November 2026**. A full
   functional retest follows the current hardening work.
@@ -25,6 +27,16 @@ confirmed with the user. UAT on the Preview is in progress.
 **Backend** — dev/demo project `cwdyixafvylzgtpsfmwr` (labelled "PRODUCTION" in the
 dashboard, but that does NOT mean live). Preserve its objects + test data. Do not apply
 schema/policy/bucket changes or deploy unless a task explicitly authorises it.
+
+**Edge Functions deployed on `cwdyixafvylzgtpsfmwr`:** `verify-turnstile` (v1, verify_jwt=false)
+and — as of 2026-11-28 — `admin-write` (v1, verify_jwt=false; HO-only privileged writer, the one
+authorized deploy for the User Management regression fix). No other backend change was made.
+
+**Known-blocked, NOT fixed (needs user authorization):** HO congregation create/edit
+(`/ho/congregations`) is blocked because `congregations` has RLS enabled with only a SELECT policy
+(no INSERT/UPDATE) and `hierarchy_id` is NOT NULL with no trigger to populate it. The design-faithful
+fix is a schema/RLS migration (add district-scoped HO INSERT/UPDATE policy + populate `hierarchy_id`),
+which this task did not authorize. User management + officer create/edit now work via `admin-write`.
 
 **Applied + recorded migrations** (all live on the dev/demo backend, verified):
 - `20261102210349_officers_interim_fields`
@@ -107,6 +119,28 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-11-28 — HO User Management regression fixed (admin-write deployed)
+- Root cause: the Next.js->Vite migration (`70b5e705`) moved HO admin writes from `/api/admin/*`
+  to the `admin-write` Edge Function but never deployed it AND ported only the two hierarchy
+  handlers. Live project had only `verify-turnstile`, so `functions.invoke("admin-write", ...)`
+  returned 404 (the "Edge Function error" on the HO account); even deployed, the stub returned
+  400 "Unknown action" for user/officer actions.
+- Fix: rewrote `supabase/functions/admin-write/index.ts` as a 7-action router
+  (`list_users`, `create_user`, `update_user`, `create_officer`, `update_officer`,
+  `create_hierarchy`, `update_hierarchy`), ported faithfully from `f6145ff1 src/app/api/admin/*`,
+  gate preserved verbatim. `create_user` derives `hierarchy_id` from `congregations.hierarchy_id`
+  for congregation-scoped roles. Commit `dd3c5ebb` (one file; not pushed).
+- Deployed `admin-write` to `cwdyixafvylzgtpsfmwr` (v1, verify_jwt=false) — the only authorized
+  backend write. No migration, no RLS change, `verify-turnstile` untouched.
+- Checks: tsc 0 errors; eslint baseline (1 pre-existing error + 6 warnings); vitest 264 pass;
+  vite build ok. Live gate smoke: OPTIONS 200; no-auth 401; invalid-bearer 401; non-HO 403
+  (list_users + create_officer); HO list_users 200 (34 users, correct shape).
+- NOT done (needs user decision/authorization): congregation create (RLS/schema, see CURRENT
+  STATE); synthetic create user/officer end-to-end (no Docker/supabase CLI for a disposable stack
+  — handed to Preview UAT); bulk-import (functions + 2 migrations absent from this branch and the
+  live project — deployment still owed before pre-go-live setup).
+- Next: user pushes `feat/treasurer-dashboard-v1` to redeploy the Preview, then UAT `/ho/users`.
 
 ### 2026-11-28
 - Bug 1 (online loading): created `src/utils/serverPeriodSync.ts` — fetches
