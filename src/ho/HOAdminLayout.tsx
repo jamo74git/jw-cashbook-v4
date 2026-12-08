@@ -17,6 +17,7 @@ const NAV: { to: string; label: string; end?: boolean }[] = [
   { to: "/ho/officers", label: "Officer Management" },
   { to: "/ho/congregations", label: "Congregations" },
   { to: "/ho/hierarchy", label: "Hierarchy / Apostleships" },
+  { to: "/ho/sage", label: "Sage Settings" },
 ];
 
 export function HOAdminLayout() {

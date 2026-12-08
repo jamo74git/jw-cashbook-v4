@@ -27,6 +27,7 @@ import { UsersScreen } from "@/ho/UsersScreen";
 import { OfficersScreen } from "@/ho/OfficersScreen";
 import { CongregationsScreen } from "@/ho/CongregationsScreen";
 import { HierarchyScreen } from "@/ho/HierarchyScreen";
+import { SageSettingsScreen } from "@/ho/SageSettingsScreen";
 import { SecretaryReview } from "@/secretary/SecretaryReview";
 import { SettingsPage } from "@/settings/SettingsPage";
 import { TreasurerDashboard } from "@/components/TreasurerDashboard";
@@ -177,6 +178,7 @@ export function App() {
               <Route path="officers" element={<OfficersScreen />} />
               <Route path="congregations" element={<CongregationsScreen />} />
               <Route path="hierarchy" element={<HierarchyScreen />} />
+              <Route path="sage" element={<SageSettingsScreen />} />
             </Route>
             {/* Secretary congregational finance (online-only; in-page secretary.view gate). */}
             <Route path="/secretary" element={<SecretaryReview />} />

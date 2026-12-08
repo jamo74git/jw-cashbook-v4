@@ -121,6 +121,7 @@ const PERMISSIONS: Record<string, Record<Role, PermCode>> = {
   "admin.bulk_import": { HO: "M", Apostle: "-", Overseer: "-", Elder: "-", Chairperson: "-", Auditor: "-", Treasurer: "-", Secretary: "-" },
   "admin.audit_logs": { HO: "M", Apostle: "-", Overseer: "-", Elder: "-", Chairperson: "-", Auditor: "-", Treasurer: "-", Secretary: "-" },
   "admin.manage_hierarchy": { HO: "M", Apostle: "-", Overseer: "-", Elder: "-", Chairperson: "-", Auditor: "-", Treasurer: "-", Secretary: "-" },
+  "admin.sage_settings": { HO: "M", Apostle: "-", Overseer: "-", Elder: "-", Chairperson: "-", Auditor: "-", Treasurer: "-", Secretary: "-" },
 
   // ── Reports ─────────────────────────────────────────────────────────────
   "reports.export_pdf": { HO: "X", Apostle: "X", Overseer: "X", Elder: "X", Chairperson: "X", Auditor: "-", Treasurer: "-", Secretary: "X" },
