@@ -9,10 +9,14 @@
 //   -> validate required body fields (else 400)
 //   -> perform write with the service-role client (bypasses RLS)
 // The service-role key lives ONLY in the Edge Function runtime, never the client.
+//
+// Action router — ports the seven handlers from the original /api/admin/* routes
+// (f6145ff1): list_users, create_user, update_user, create_officer, update_officer,
+// create_hierarchy, update_hierarchy. list_users is a read; the rest are writes.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // deno-lint-ignore-file no-explicit-any
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve: (h: (r: Request) => Response | Promise<Response>) => void };
 
@@ -29,29 +33,184 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-// Allow-listed privileged writes and their required fields. Mirrors the original
-// create-hierarchy / update-hierarchy routes.
-type WriteResult = { table: string; op: "insert" | "update"; values: Record<string, unknown>; matchId?: string } | { error: string };
+// ── Action handlers (ported faithfully from the old /api/admin/* routes) ──────
 
-function buildWrite(action: string, body: any): WriteResult {
-  switch (action) {
-    case "create_hierarchy": {
-      const { name, code, level_type, parent_id } = body;
-      if (!name || !code || !level_type) return { error: "name, code, level_type required" };
-      return { table: "hierarchy_levels", op: "insert", values: { name, code, level_type, parent_id: parent_id ?? null } };
-    }
-    case "update_hierarchy": {
-      const { id, name, code } = body;
-      if (!id) return { error: "id required" };
-      const values: Record<string, unknown> = {};
-      if (name) values.name = name;
-      if (code) values.code = code;
-      if (Object.keys(values).length === 0) return { error: "Nothing to update" };
-      return { table: "hierarchy_levels", op: "update", values, matchId: id };
-    }
-    default:
-      return { error: `Unknown action: ${action}` };
+async function listUsers(admin: SupabaseClient): Promise<Response> {
+  const { data: listData, error: listErr } = await admin.auth.admin.listUsers({ perPage: 500 });
+  if (listErr) return json({ error: listErr.message }, 500);
+  const users = listData.users;
+  const { data: accessRows } = await admin
+    .from("user_hierarchy_access")
+    .select("user_id, role, scope_level, congregation_id, hierarchy_id, status")
+    .eq("status", "active");
+  const userList = (accessRows ?? []).map((a: any) => {
+    const authUser = users.find((u: any) => u.id === a.user_id);
+    return {
+      user_id: a.user_id,
+      email: authUser?.email ?? "unknown",
+      role: a.role,
+      scope_level: a.scope_level,
+      congregation_id: a.congregation_id,
+      hierarchy_id: a.hierarchy_id,
+    };
+  });
+  return json({ users: userList });
+}
+
+async function createUser(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { email, password, role, congregation_id, scope_level } = body;
+  let hierarchy_id = body.hierarchy_id;
+  // Validate required fields. NOTE: the client sends hierarchy_id null + congregation_id
+  // for congregation-scoped roles, but user_hierarchy_access.hierarchy_id is NOT NULL, so
+  // we require a scope target (either hierarchy_id or congregation_id) and derive the
+  // missing hierarchy_id from the congregation below — do NOT require hierarchy_id verbatim.
+  if (!email || !password || !role || !scope_level) {
+    return json({ error: "Missing required fields: email, password, role, scope_level" }, 400);
   }
+  if (!hierarchy_id && !congregation_id) {
+    return json({ error: "Missing scope target: hierarchy_id or congregation_id required" }, 400);
+  }
+  // Derive hierarchy_id for congregation-scoped roles (congregations.hierarchy_id is NOT NULL).
+  if (!hierarchy_id && congregation_id) {
+    const { data: cong, error: congErr } = await admin
+      .from("congregations")
+      .select("hierarchy_id")
+      .eq("id", congregation_id)
+      .maybeSingle();
+    if (congErr || !cong?.hierarchy_id) {
+      return json({ error: "Could not resolve hierarchy_id for the selected congregation" }, 400);
+    }
+    hierarchy_id = cong.hierarchy_id;
+  }
+  // Step 1: create the auth user.
+  const { data: newUser, error: createError } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+  });
+  if (createError || !newUser?.user) {
+    return json({ error: `Auth creation failed: ${createError?.message ?? "unknown"}` }, 400);
+  }
+  // Step 2: create the user_hierarchy_access row (rollback the auth user on failure).
+  const { error: accessError } = await admin
+    .from("user_hierarchy_access")
+    .insert({
+      user_id: newUser.user.id,
+      role,
+      hierarchy_id,
+      congregation_id: congregation_id || null,
+      scope_level,
+      status: "active",
+      start_date: new Date().toISOString(),
+    });
+  if (accessError) {
+    await admin.auth.admin.deleteUser(newUser.user.id);
+    return json({ error: `Access assignment failed: ${accessError.message}` }, 400);
+  }
+  // Step 3: for an HO, also create the ho_district_assignments row.
+  if (role === "HO" && hierarchy_id) {
+    await admin
+      .from("ho_district_assignments")
+      .insert({ user_id: newUser.user.id, district_id: hierarchy_id, assigned_by: callerId });
+  }
+  return json({ success: true, user: { id: newUser.user.id, email: newUser.user.email, role, scope_level } });
+}
+
+async function updateUser(admin: SupabaseClient, body: any): Promise<Response> {
+  const { user_id, ...updates } = body;
+  if (!user_id) return json({ error: "user_id required" }, 400);
+  const allowedFields: Record<string, unknown> = {};
+  if ("role" in updates) allowedFields.role = updates.role;
+  if ("congregation_id" in updates) allowedFields.congregation_id = updates.congregation_id;
+  if ("scope_level" in updates) allowedFields.scope_level = updates.scope_level;
+  if ("status" in updates) allowedFields.status = updates.status;
+  if ("hierarchy_id" in updates) allowedFields.hierarchy_id = updates.hierarchy_id;
+  if (Object.keys(allowedFields).length === 0) {
+    return json({ error: "No valid fields to update" }, 400);
+  }
+  const { error: updateErr } = await admin
+    .from("user_hierarchy_access")
+    .update(allowedFields)
+    .eq("user_id", user_id)
+    .eq("status", "active");
+  // Pre-existing behavior: if setting inactive, also match any-status rows for the user.
+  if (updates.status === "inactive") {
+    await admin
+      .from("user_hierarchy_access")
+      .update({ status: "inactive" })
+      .eq("user_id", user_id);
+  }
+  if (updateErr) return json({ error: updateErr.message }, 400);
+  return json({ success: true });
+}
+
+async function createOfficer(admin: SupabaseClient, body: any): Promise<Response> {
+  const { officer_code, first_name, last_name, rank, congregation_id, service_status, initials, mobile_number } = body;
+  if (!officer_code || !first_name || !rank || !congregation_id) {
+    return json({ error: "Missing required fields" }, 400);
+  }
+  const { data: newOfficer, error: insertErr } = await admin
+    .from("officers")
+    .insert({
+      officer_code,
+      first_name,
+      last_name: last_name || null,
+      initials: initials || null,
+      rank,
+      congregation_id,
+      is_active: true,
+      service_status: service_status || "serving",
+      mobile_number: mobile_number || null,
+      start_date: new Date().toISOString().split("T")[0],
+    })
+    .select("id, officer_code")
+    .single();
+  if (insertErr) return json({ error: insertErr.message }, 400);
+  return json({ success: true, officer: newOfficer });
+}
+
+async function updateOfficer(admin: SupabaseClient, body: any): Promise<Response> {
+  const { id, ...updates } = body;
+  if (!id) return json({ error: "Officer ID required" }, 400);
+  const allowedFields: Record<string, unknown> = {};
+  if ("is_active" in updates) allowedFields.is_active = updates.is_active;
+  if ("congregation_id" in updates) allowedFields.congregation_id = updates.congregation_id;
+  if ("rank" in updates) allowedFields.rank = updates.rank;
+  if ("service_status" in updates) allowedFields.service_status = updates.service_status;
+  if ("first_name" in updates) allowedFields.first_name = updates.first_name;
+  if ("last_name" in updates) allowedFields.last_name = updates.last_name;
+  if ("initials" in updates) allowedFields.initials = updates.initials;
+  if ("mobile_number" in updates) allowedFields.mobile_number = updates.mobile_number;
+  if ("start_date" in updates) allowedFields.start_date = updates.start_date;
+  if ("end_date" in updates) allowedFields.end_date = updates.end_date;
+  if (Object.keys(allowedFields).length === 0) {
+    return json({ error: "No valid fields to update" }, 400);
+  }
+  const { error: updateErr } = await admin.from("officers").update(allowedFields).eq("id", id);
+  if (updateErr) return json({ error: updateErr.message }, 400);
+  return json({ success: true });
+}
+
+async function createHierarchy(admin: SupabaseClient, body: any): Promise<Response> {
+  const { name, code, level_type, parent_id } = body;
+  if (!name || !code || !level_type) return json({ error: "name, code, level_type required" }, 400);
+  const { error: insertErr } = await admin
+    .from("hierarchy_levels")
+    .insert({ name, code, level_type, parent_id: parent_id ?? null });
+  if (insertErr) return json({ error: insertErr.message }, 400);
+  return json({ success: true });
+}
+
+async function updateHierarchy(admin: SupabaseClient, body: any): Promise<Response> {
+  const { id, name, code } = body;
+  if (!id) return json({ error: "id required" }, 400);
+  const values: Record<string, unknown> = {};
+  if (name) values.name = name;
+  if (code) values.code = code;
+  if (Object.keys(values).length === 0) return json({ error: "Nothing to update" }, 400);
+  const { error: updateErr } = await admin.from("hierarchy_levels").update(values).eq("id", id);
+  if (updateErr) return json({ error: updateErr.message }, 400);
+  return json({ success: true });
 }
 
 Deno.serve(async (req: Request) => {
@@ -94,27 +253,34 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Forbidden" }, 403);
   }
 
-  // 5) Validate the requested write.
+  // 5) Parse the body and dispatch the requested action.
   let payload: any;
   try {
     payload = await req.json();
   } catch {
     return json({ error: "Invalid JSON body" }, 400);
   }
-  const write = buildWrite(payload?.action, payload ?? {});
-  if ("error" in write) {
-    return json({ error: write.error }, 400);
+  const action = payload?.action;
+  try {
+    switch (action) {
+      case "list_users":
+        return await listUsers(supabaseAdmin);
+      case "create_user":
+        return await createUser(supabaseAdmin, userData.user.id, payload);
+      case "update_user":
+        return await updateUser(supabaseAdmin, payload);
+      case "create_officer":
+        return await createOfficer(supabaseAdmin, payload);
+      case "update_officer":
+        return await updateOfficer(supabaseAdmin, payload);
+      case "create_hierarchy":
+        return await createHierarchy(supabaseAdmin, payload);
+      case "update_hierarchy":
+        return await updateHierarchy(supabaseAdmin, payload);
+      default:
+        return json({ error: `Unknown action: ${action}` }, 400);
+    }
+  } catch (err) {
+    return json({ error: `Server error: ${err instanceof Error ? err.message : "Unknown"}` }, 500);
   }
-
-  // 6) Perform the write with the service-role client (bypasses RLS).
-  const table = supabaseAdmin.from(write.table);
-  const { error: writeErr } =
-    write.op === "insert"
-      ? await table.insert(write.values)
-      : await table.update(write.values).eq("id", write.matchId!);
-
-  if (writeErr) {
-    return json({ error: writeErr.message }, 400);
-  }
-  return json({ success: true });
 });
