@@ -8,16 +8,27 @@
 
 ## CURRENT STATE  (as of 2026-12-09)
 
-> **FEAT-003 (ho-superadmin-entra) landed on `feat/treasurer-dashboard-v1`** — Morriscom
-> Super Admin tier (above HO), super-admin-only DHO imports (re-authored from the patch),
-> and a read-only View-as lens. LIVE on `cwdyixafvylzgtpsfmwr`: migration `super_admin_grant`
-> (+ `super_admins_policy_initplan`) applied, advisors clean (one intended is_super_admin WARN),
-> SYNTH begin/rollback verified, `admin-write` redeployed **v4** (gate = HO OR is_super_admin;
-> + list/grant/revoke_super_admin). BLOCKED: the two DHO migrations + the reauth are authored/
-> committed but NOT applied live (HIGH-blast-radius reference RLS needs a disposable-stack
-> effective-RLS/capture/sync/login/audit regression that the connector cannot run; import-*
-> functions therefore NOT deployed). BLOCKER for the user: seed the FIRST super admin via the
-> SQL editor. See `.agents/tasks/ho-superadmin-entra/` (FEAT-003.json + migration-batches.md).
+> **FEAT-004 (ho-superadmin-entra) landed on `feat/treasurer-dashboard-v1`** — Super Admin MFA
+> (server AAL2) + independent approval + factor recovery. LIVE on `cwdyixafvylzgtpsfmwr`:
+> migration `super_admin_mfa_approval` applied (super_admins lifecycle pending|active|suspended|
+> revoked; super_admin_approvals ledger with DB CHECK approver<>operator + super-admin-only RLS;
+> 7 service_role-only workflow RPCs that re-check is_super_admin and forbid self-approval;
+> my_super_admin_status() self-only probe). Advisors clean (one intended my_super_admin_status
+> WARN; no new ERRORs). SYNTH DO-block (RAISE-aborted, nothing persisted) verified all invariants:
+> activation pending->active, self-approve blocked 22023, approver<>operator CHECK 23514, factor
+> recovery suspends then a different super restores, non-super direct calls 42501. Server AAL2 gate
+> added to admin-write + import-* (source + committed). Client: TOTP enrolment, pending-approvals
+> UI, sign-in lock notice for pending/suspended operators, audited approve/reset/revoke.
+> BLOCKERS (user/toolchain): live MFA enrolment needs a real device + 2nd human approver + the
+> first super admin seeded; **deploy admin-write via the Supabase CLI** (now imports _shared, not
+> redeployed via MCP — zero live exposure until a super admin exists). FEAT-003 blockers unchanged
+> (the two DHO migrations + reauth still unapplied; import-* undeployed).
+>
+> **FEAT-003 (prior):** Morriscom Super Admin tier (above HO), super-admin-only DHO imports
+> (re-authored from the patch), read-only View-as lens. LIVE: `super_admin_grant`
+> (+ `super_admins_policy_initplan`), `admin-write` **v4** (gate = HO OR is_super_admin;
+> + list/grant/revoke_super_admin). See `.agents/tasks/ho-superadmin-entra/` (FEAT-00x.json +
+> migration-batches.md).
 
 **Repo / branch**
 - Repo: `github.com/jamo74git/jw-cashbook-v4` (also OneDrive-synced).
@@ -63,6 +74,9 @@ through adminApi. Live-verified (in-scope create/reopen, out-of-scope 42501, no 
 - `20261209131000_set_overseership_sage` (FEAT-002; service_role-only writer RPC)
 - `super_admin_grant` + `super_admins_policy_initplan` (FEAT-003; super_admins table +
   is_super_admin() + super-admin-only RLS + service_role-only management RPCs)
+- `20261209142000_super_admin_mfa_approval` (FEAT-004; super_admins lifecycle pending|active|
+  suspended|revoked + super_admin_approvals ledger + 7 service_role-only workflow RPCs +
+  my_super_admin_status() self-only probe)
 - NOT YET APPLIED (authored/committed, blocked on disposable-stack RLS regression):
   `20261128200000_dho_imports`, `20261128201000_dho_import_reference_rls` (DHO patch),
   `20261209141000_dho_import_super_admin_reauth` (FEAT-003 super-admin re-authorisation)
@@ -140,6 +154,27 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-09 — ho-superadmin-entra FEAT-004 (Super Admin MFA/AAL2 + independent approval + recovery)
+- Migration `20261209142000_super_admin_mfa_approval` APPLIED live: super_admins lifecycle widened
+  to pending|active|suspended|revoked (is_super_admin unchanged = active-only); super_admin_approvals
+  ledger (DB CHECK approver<>operator, super-admin-only RLS, no client mutation); 7 SECURITY DEFINER
+  service_role-only workflow RPCs (list/begin/approve activation|factor_reset|revocation; each
+  re-checks is_super_admin + forbids self-approval); my_super_admin_status() self-only status probe.
+- Advisors clean: no new ERRORs; +1 intended WARN (my_super_admin_status authenticated-exec, self-only);
+  perf +1 INFO FK + 1 INFO unused index (fresh table); auth_rls_initplan stays 18. Rollback recorded.
+- SYNTH-FEAT004 (single atomic DO block, RAISE-aborted, nothing persisted): activation pending->active;
+  self-approve 22023; approver<>operator CHECK 23514; factor recovery suspends->different-super restores;
+  non-super direct calls 42501. super_admins/super_admin_approvals both 0 rows after (demo data intact).
+- Server AAL2 gate (source + committed): shared _shared/superadmin-auth.ts (decodeJwtAal +
+  authorizePrivilegedWrite, fail-closed); admin-write requires aal2 for any Super Admin incl. inherited
+  HO (plain HO keeps aal1) + 7 new workflow actions; import-* read token aal and require aal2 (403).
+- Client: MfaEnrollment (TOTP), SuperAdminScreen pending-approvals + factor-reset/revocation + audited
+  approve/reset/revoke, SuperAdminLockNotice at sign-in for pending/suspended operators (grant-driven).
+- Checks: typecheck 0; lint baseline; build ok; test 280 pass / 2 fail (PRE-EXISTING unrelated
+  captureRepo.banking UTC-vs-local midnight flake). New AAL2 unit tests pass.
+- BLOCKERS: live MFA device + 2nd human approver + seed first super admin; deploy admin-write via
+  Supabase CLI (imports _shared — not MCP-redeployed; zero live exposure until a super admin exists).
 
 ### 2026-12-09 — ho-superadmin-entra FEAT-003 (Morriscom Super Admin, DHO imports re-auth, View-as)
 - Applied DHO patch unmodified as starting point (commit f8a57562): ImportsScreen,

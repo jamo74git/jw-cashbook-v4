@@ -209,3 +209,95 @@ header / the DHO handoff.
 - Local suite (every item): `npm run typecheck` 0 errors; `npm run lint` baseline (1
   pre-existing error `_params` + 6 warnings); `npm test` 273 pass; `npm run build` ok.
 
+---
+
+# FEAT-004 — Super Admin MFA (AAL2) + independent approval + factor recovery
+
+Project ref confirmed `cwdyixafvylzgtpsfmwr` read-only before applying (super_admins
+exists from FEAT-003 batch 4, status CHECK = active|revoked, 0 rows; super_admin_approvals
+absent). HARD MIGRATION GATE already satisfied in FEAT-001. Small batch, advisors after.
+
+## Batch 5 — migration `super_admin_mfa_approval` (APPLIED, {"success":true})
+Contents (additive; 0 rows in super_admins so widening the CHECK is safe):
+- `alter table public.super_admins` drop+recreate status CHECK -> `active|revoked`
+  widened to `pending|active|suspended|revoked`. `is_super_admin()` UNCHANGED (active-only,
+  so pending/suspended carry NO authority — fail-closed at the server gate).
+- `public.super_admin_approvals(id, operator_id, approver_id, kind in
+  (activation|factor_reset|revocation), status in (pending|approved|rejected), created_at,
+  decided_at)` + DB CHECK `approver_id is null or approver_id <> operator_id`; RLS enabled;
+  restrictive SELECT policy `using (is_super_admin((select auth.uid())))` (initplan-safe);
+  authenticated SELECT granted, insert/update/delete revoked; operator index.
+- SECURITY DEFINER workflow RPCs (service_role-only; each re-checks is_super_admin(p_actor)
+  and forbids self-approval 22023): super_admin_approvals_list, super_admin_begin_activation,
+  super_admin_approve_activation, super_admin_begin_factor_reset (suspends operator),
+  super_admin_approve_factor_reset (restores active), super_admin_begin_revocation,
+  super_admin_approve_revocation.
+- `public.my_super_admin_status()` SECURITY DEFINER, authenticated-executable — SELF-ONLY
+  probe returning the caller's own grant status or 'none' (never another user's grant), for
+  the sign-in lock copy.
+
+Rollback (run in the Supabase SQL editor — MCP auto-cancels standalone DROP):
+```sql
+drop function if exists public.my_super_admin_status();
+drop function if exists public.super_admin_approve_revocation(uuid, uuid);
+drop function if exists public.super_admin_begin_revocation(uuid, uuid);
+drop function if exists public.super_admin_approve_factor_reset(uuid, uuid);
+drop function if exists public.super_admin_begin_factor_reset(uuid, uuid);
+drop function if exists public.super_admin_approve_activation(uuid, uuid);
+drop function if exists public.super_admin_begin_activation(uuid, uuid, text);
+drop function if exists public.super_admin_approvals_list(uuid);
+drop policy if exists super_admin_approvals_read_tier on public.super_admin_approvals;
+drop table if exists public.super_admin_approvals;
+alter table public.super_admins drop constraint if exists super_admins_status_check;
+alter table public.super_admins add constraint super_admins_status_check
+  check (status in ('active','revoked'));
+```
+
+### get_advisors after batch 5 — NO new ERRORs (security + performance)
+Security: no ERRORs. ONE expected new WARN — `authenticated_security_definer_function_executable`
+now 15 (was 14): the added one is `my_super_admin_status()`. INTENTIONAL (self-only status
+probe for the pending-operator sign-in copy; returns only the caller's own status). The 7
+workflow RPCs are service_role-only and do NOT appear (lockdown confirmed). All other security
+findings identical to baseline (rls_enabled_no_policy cashbook_op_ledger; function_search_path
+get_week_number; assign_officer_code anon+auth; leaked-password disabled).
+Performance: no ERRORs. Deltas (negligible, fresh empty table): `unindexed_foreign_keys` +1 INFO
+`super_admin_approvals_approver_id_fkey`; `unused_index` +1 INFO `super_admin_approvals_operator_idx`
+(new, not yet used). `auth_rls_initplan` stays 18 — the new policy wraps auth.uid() in a subselect.
+
+## SYNTH-FEAT004 authority verification (DB-layer, single atomic DO block, RAISE-aborted — NOTHING persisted)
+Fixtures (real auth.users): a/c = seeded active supers; b/d = non-super. All assertions PASS:
+- S1 activation positive: begin_activation(a,b) -> b 'pending', is_super(b)=false; approve_activation(a)
+  -> b 'active', is_super(b)=true, approval.approver_id=a.
+- S2 self-approve BLOCKED: begin_revocation(a,c) then approve_revocation(c,·) -> 22023
+  SUPER_ADMIN_NO_SELF_APPROVE (operator == approver rejected in-RPC).
+- S3 DB CHECK approver<>operator: direct insert approver_id=operator_id -> 23514 check_violation.
+- S4 suspend-on-recovery: begin_factor_reset(a,c) -> c 'suspended', is_super(c)=false (privileged
+  access blocked); approve_factor_reset(a) -> c 'active', is_super(c)=true.
+- S5 non-super denial (direct backend calls): begin_activation(d,·) and approvals_list(d) -> 42501.
+Post-run re-read: super_admins = 0 rows, super_admin_approvals = 0 rows (demo data intact).
+
+## Edge Function AAL2 gate (source updated + committed; LIVE DEPLOY = handoff/blocker)
+admin-write: resolves is_super_admin for EVERY caller and runs the shared
+authorizePrivilegedWrite gate — a Super Admin (INCLUDING inherited HO actions) must present an
+aal2 token (`aal` read from the verified JWT), plain HO keeps aal1. Added 7 workflow actions.
+import-* (dho-import handler + runtime): getActor now returns the token `aal`; the handler
+requires aal2 (-> 403 MFA_REQUIRED) before any DB work. Deno test updated (mock supplies aal2;
+new aal1-denied case).
+NOT redeployed via MCP: admin-write now imports `../_shared/superadmin-auth.ts`; the live
+admin-write is the critical HO writer and hand-transcribing the ~24 KB function into the MCP
+deploy call to bundle the cross-dir dependency risks corrupting it. Deploy via the Supabase
+CLI (`supabase functions deploy admin-write`), which bundles `_shared` natively. Zero live
+exposure until the first Super Admin is seeded (already a user blocker). import-* stay
+undeployed per FEAT-003 (the high-blast DHO migrations are still unapplied).
+
+## Local suite (every item, FEAT-004)
+`npm run typecheck` 0 errors; `npm run lint` baseline (1 pre-existing error `_params` + 6
+warnings, no new findings); `npm run build` ok. `npm test` = 280 passed / 2 failed — the 2
+failures are PRE-EXISTING and UNRELATED: `src/db/captureRepo.banking.test.ts` burial-date
+assertions compare the test's LOCAL date (`localTodayISO`) to the repo's UTC date
+(`new Date().toISOString()`), which differ only in the window between local midnight and UTC
+midnight (run at 00:05 local = 22:05 UTC, local 2026-12-09 vs UTC 2026-12-08). Not touched by
+FEAT-004; the new AAL2/approval + View-as suites all pass. `deno test` SKIPPED (no Deno on
+this machine); `node tests/imports/check.mjs` not re-run (pglite not installed; unrelated to
+FEAT-004 logic).
+
