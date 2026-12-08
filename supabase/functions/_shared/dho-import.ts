@@ -4,7 +4,10 @@ type BatchResult = { operation_id: string | null; can_commit: boolean; preview_h
 type ErrorValue = { code?: string; message?: string };
 type DbResult<T> = Promise<{ data: T | null; error: ErrorValue | null }>;
 export interface ImportDependencies {
-  getActor(token: string): DbResult<{ id: string }>;
+  // FEAT-004: `aal` is the Authenticator Assurance Level read from the caller's
+  // verified access token. Imports are Super-Admin-only, so an aal2 (MFA-verified)
+  // session is required — the handler denies anything else fail-closed.
+  getActor(token: string): DbResult<{ id: string; aal: string | null }>;
   runBatch(token: string, params: Record<string, unknown>): DbResult<BatchResult>;
   step(params: Record<string, unknown>): DbResult<{ status: string; email?: string; marker?: string }>;
   invite(email: string, marker: string): DbResult<{ id: string }>;
@@ -78,6 +81,8 @@ export function importHandler(kind: Kind, deps: ImportDependencies) {
       if (!token) throw new RequestError(401, "UNAUTHORIZED");
       const actor = await deps.getActor(token);
       if (actor.error || !actor.data) throw new RequestError(401, "UNAUTHORIZED");
+      // Super-Admin-only imports require an MFA-verified (aal2) session (FEAT-004).
+      if (actor.data.aal !== "aal2") throw new RequestError(403, "MFA_REQUIRED");
       if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
         throw new RequestError(415, "JSON_REQUIRED");
       }

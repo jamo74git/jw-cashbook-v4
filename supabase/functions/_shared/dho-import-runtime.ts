@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { importHandler, type Kind } from "./dho-import.ts";
+import { decodeJwtAal } from "./superadmin-auth.ts";
 
 export function serveImport(kind: Kind) {
   const url = Deno.env.get("SUPABASE_URL");
@@ -27,7 +28,13 @@ export function serveImport(kind: Kind) {
     origins,
     async getActor(token) {
       const { data, error } = await login.auth.getUser(token);
-      return { data: data?.user && !data.user.is_anonymous ? { id: data.user.id } : null, error };
+      // Read the MFA assurance level from the verified token so the handler can
+      // enforce aal2 on these Super-Admin-only imports (FEAT-004).
+      const aal = decodeJwtAal(token);
+      return {
+        data: data?.user && !data.user.is_anonymous ? { id: data.user.id, aal } : null,
+        error,
+      };
     },
     async runBatch(token, params) {
       const caller = createClient(url, browserKey, {

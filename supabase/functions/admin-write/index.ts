@@ -23,6 +23,7 @@
 
 // deno-lint-ignore-file no-explicit-any
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { authorizePrivilegedWrite, decodeJwtAal } from "../_shared/superadmin-auth.ts";
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve: (h: (r: Request) => Response | Promise<Response>) => void };
 
@@ -291,6 +292,67 @@ async function revokeSuperAdmin(admin: SupabaseClient, callerId: string, body: a
   return json({ success: true });
 }
 
+// ── Super-admin MFA + independent-approval workflow (FEAT-004) ────────────────
+// Each RPC re-checks is_super_admin(p_actor) in-DB and forbids self-approval, so an
+// HO (even one that passed the gate as HO) can never reach them. The caller already
+// cleared the aal2 requirement at the top-level gate (isSuper -> aal2).
+
+async function listSuperAdminApprovals(admin: SupabaseClient, callerId: string): Promise<Response> {
+  const { data, error } = await admin.rpc("super_admin_approvals_list", { p_actor: callerId });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ approvals: data ?? [] });
+}
+
+async function beginSuperAdminActivation(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { user_id } = body;
+  if (!user_id) return json({ error: "user_id required" }, 400);
+  const { data, error } = await admin.rpc("super_admin_begin_activation", {
+    p_actor: callerId, p_user_id: user_id, p_notes: body.notes ?? null,
+  });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true, approval_id: data });
+}
+
+async function approveSuperAdminActivation(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { approval_id } = body;
+  if (!approval_id) return json({ error: "approval_id required" }, 400);
+  const { error } = await admin.rpc("super_admin_approve_activation", { p_actor: callerId, p_approval_id: approval_id });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true });
+}
+
+async function beginSuperAdminFactorReset(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { user_id } = body;
+  if (!user_id) return json({ error: "user_id required" }, 400);
+  const { data, error } = await admin.rpc("super_admin_begin_factor_reset", { p_actor: callerId, p_user_id: user_id });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true, approval_id: data });
+}
+
+async function approveSuperAdminFactorReset(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { approval_id } = body;
+  if (!approval_id) return json({ error: "approval_id required" }, 400);
+  const { error } = await admin.rpc("super_admin_approve_factor_reset", { p_actor: callerId, p_approval_id: approval_id });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true });
+}
+
+async function beginSuperAdminRevocation(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { user_id } = body;
+  if (!user_id) return json({ error: "user_id required" }, 400);
+  const { data, error } = await admin.rpc("super_admin_begin_revocation", { p_actor: callerId, p_user_id: user_id });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true, approval_id: data });
+}
+
+async function approveSuperAdminRevocation(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { approval_id } = body;
+  if (!approval_id) return json({ error: "approval_id required" }, 400);
+  const { error } = await admin.rpc("super_admin_approve_revocation", { p_actor: callerId, p_approval_id: approval_id });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true });
+}
+
 async function createHierarchy(admin: SupabaseClient, body: any): Promise<Response> {
   const { name, code, level_type, parent_id } = body;
   if (!name || !code || !level_type) return json({ error: "name, code, level_type required" }, 400);
@@ -334,9 +396,8 @@ Deno.serve(async (req: Request) => {
   }
 
   // 3) Resolve the caller.
-  const { data: userData, error: authErr } = await supabaseAdmin.auth.getUser(
-    authHeader.replace("Bearer ", "")
-  );
+  const token = authHeader.replace("Bearer ", "");
+  const { data: userData, error: authErr } = await supabaseAdmin.auth.getUser(token);
   if (authErr || !userData?.user) {
     return json({ error: "Unauthorized" }, 401);
   }
@@ -346,6 +407,11 @@ Deno.serve(async (req: Request) => {
   //    inherits all HO capabilities. Super-admin MANAGEMENT actions live on a separate
   //    path below and are re-checked in-RPC (is_super_admin), so an HO that passes this
   //    gate as HO still cannot manage super admins.
+  //
+  //    FEAT-004 — MFA (AAL2): a Super Admin (resolved for EVERY caller below, not only
+  //    non-HO) must present an aal2, MFA-verified session, INCLUDING when exercising
+  //    inherited HO authority. A plain HO (not a Super Admin) is unchanged. The `aal`
+  //    claim is read from the token already verified by auth.getUser above.
   const { data: access } = await supabaseAdmin
     .from("user_hierarchy_access")
     .select("role")
@@ -354,13 +420,11 @@ Deno.serve(async (req: Request) => {
     .limit(1)
     .maybeSingle();
   const isHO = !!access && (access as any).role === "HO";
-  let isSuper = false;
-  if (!isHO) {
-    const { data: superFlag } = await supabaseAdmin.rpc("is_super_admin", { uid: userData.user.id });
-    isSuper = superFlag === true;
-  }
-  if (!isHO && !isSuper) {
-    return json({ error: "Forbidden" }, 403);
+  const { data: superFlag } = await supabaseAdmin.rpc("is_super_admin", { uid: userData.user.id });
+  const isSuper = superFlag === true;
+  const authz = authorizePrivilegedWrite({ isHO, isSuper, aal: decodeJwtAal(token) });
+  if (!authz.allowed) {
+    return json({ error: authz.code === "MFA_REQUIRED" ? "MFA (AAL2) required" : "Forbidden" }, authz.status);
   }
 
   // 5) Parse the body and dispatch the requested action.
@@ -395,6 +459,20 @@ Deno.serve(async (req: Request) => {
         return await grantSuperAdmin(supabaseAdmin, userData.user.id, payload);
       case "revoke_super_admin":
         return await revokeSuperAdmin(supabaseAdmin, userData.user.id, payload);
+      case "list_super_admin_approvals":
+        return await listSuperAdminApprovals(supabaseAdmin, userData.user.id);
+      case "begin_super_admin_activation":
+        return await beginSuperAdminActivation(supabaseAdmin, userData.user.id, payload);
+      case "approve_super_admin_activation":
+        return await approveSuperAdminActivation(supabaseAdmin, userData.user.id, payload);
+      case "begin_super_admin_factor_reset":
+        return await beginSuperAdminFactorReset(supabaseAdmin, userData.user.id, payload);
+      case "approve_super_admin_factor_reset":
+        return await approveSuperAdminFactorReset(supabaseAdmin, userData.user.id, payload);
+      case "begin_super_admin_revocation":
+        return await beginSuperAdminRevocation(supabaseAdmin, userData.user.id, payload);
+      case "approve_super_admin_revocation":
+        return await approveSuperAdminRevocation(supabaseAdmin, userData.user.id, payload);
       case "create_hierarchy":
         return await createHierarchy(supabaseAdmin, payload);
       case "update_hierarchy":

@@ -13,7 +13,7 @@ function equal(actual: unknown, expected: unknown) {
 function mock(overrides: Partial<ImportDependencies> = {}): ImportDependencies {
   return {
     origins: new Set([origin]),
-    async getActor() { return { data: { id: actor }, error: null }; },
+    async getActor() { return { data: { id: actor, aal: "aal2" }, error: null }; },
     async runBatch() { return { data: { operation_id: op, can_commit: true, rows: [{ row_number: 2, status: "reserved" }] }, error: null }; },
     async step() { return { data: null, error: { code: "not_expected" } }; },
     async invite() { throw new Error("Not expected"); },
@@ -35,6 +35,17 @@ Deno.test("authenticate and enforce origin before database processing", async ()
   }));
   equal((await route(post("{}", { Origin: "https://other.example.invalid" }))).status, 403);
   equal((await route(post("{}"))).status, 401);
+  equal(called, false);
+});
+Deno.test("require an MFA (aal2) session before any database processing", async () => {
+  let called = false;
+  const route = importHandler("congregations", mock({
+    async getActor() { return { data: { id: actor, aal: "aal1" }, error: null }; },
+    async runBatch() { called = true; throw new Error("Unexpected write"); },
+  }));
+  const r = await route(post(JSON.stringify(envelope)));
+  equal(r.status, 403);
+  equal((await r.json()).error, { code: "MFA_REQUIRED" });
   equal(called, false);
 });
 Deno.test("reject malformed or oversized uploads without calling SQL", async () => {
