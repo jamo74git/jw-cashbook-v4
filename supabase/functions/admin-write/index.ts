@@ -234,6 +234,29 @@ async function updateCongregation(admin: SupabaseClient, callerId: string, body:
   return json({ success: true });
 }
 
+async function updateOverseershipSage(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { overseership_level_id } = body;
+  if (!overseership_level_id) return json({ error: "overseership_level_id required" }, 400);
+  const { error } = await admin.rpc("set_overseership_sage", {
+    p_actor: callerId,
+    p_overseership_level_id: overseership_level_id,
+    p_members_tithing: body.members_tithing ?? null,
+    p_officers_tithing: body.officers_tithing ?? null,
+    p_burial: body.burial ?? null,
+    p_expenses: body.expenses ?? null,
+    p_officers_fund_tithing: body.officers_fund_tithing ?? null,
+    p_officers_fund_expenses: body.officers_fund_expenses ?? null,
+    p_officers_fund_supplements: body.officers_fund_supplements ?? null,
+    p_reserved_1: body.reserved_1 ?? null,
+    p_reserved_2: body.reserved_2 ?? null,
+    p_reserved_3: body.reserved_3 ?? null,
+  });
+  if (error) {
+    return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  }
+  return json({ success: true });
+}
+
 async function createHierarchy(admin: SupabaseClient, body: any): Promise<Response> {
   const { name, code, level_type, parent_id } = body;
   if (!name || !code || !level_type) return json({ error: "name, code, level_type required" }, 400);
@@ -320,6 +343,8 @@ Deno.serve(async (req: Request) => {
         return await createCongregation(supabaseAdmin, userData.user.id, payload);
       case "update_congregation":
         return await updateCongregation(supabaseAdmin, userData.user.id, payload);
+      case "update_overseership_sage":
+        return await updateOverseershipSage(supabaseAdmin, userData.user.id, payload);
       case "create_hierarchy":
         return await createHierarchy(supabaseAdmin, payload);
       case "update_hierarchy":

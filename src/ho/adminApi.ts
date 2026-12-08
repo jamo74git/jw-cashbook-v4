@@ -36,6 +36,7 @@ export const adminApi = {
   updateOfficer: (p: Record<string, unknown>) => invoke("update_officer", p),
   createCongregation: (p: Record<string, unknown>) => invoke<{ id: string }>("create_congregation", p),
   updateCongregation: (p: Record<string, unknown>) => invoke("update_congregation", p),
+  updateOverseershipSage: (p: Record<string, unknown>) => invoke("update_overseership_sage", p),
   createHierarchy: (p: Record<string, unknown>) => invoke("create_hierarchy", p),
   updateHierarchy: (p: Record<string, unknown>) => invoke("update_hierarchy", p),
 };
