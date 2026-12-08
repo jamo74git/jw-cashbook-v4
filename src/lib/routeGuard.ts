@@ -7,6 +7,7 @@
 
 import { getUserAccess, hasPermission, getDashboardRoute } from "@/lib/permissions";
 import { getSession } from "@/services/authService";
+import { isHoSessionEntraAllowed } from "@/lib/districtSso";
 import { db } from "@/db/schema";
 import type { Role, UserHierarchyAccess } from "@/lib/types";
 
@@ -35,7 +36,17 @@ export async function resolveAccess(): Promise<UserHierarchyAccess | null> {
       end_date: session.accessEndDate,
     };
   }
-  return getUserAccess();
+  const access = await getUserAccess();
+  // Per-District Microsoft Entra enforcement (FEAT-005), GATED OFF by default. For an
+  // HO this is a no-op unless one of their granted Districts is explicitly enforced; it
+  // then requires an Entra session from that District's approved connection. Only HO
+  // pays the extra probe, and with nothing enforced isHoSessionEntraAllowed returns true
+  // so resolveAccess is unchanged. Fail-closed: a denied session resolves to null.
+  if (access && access.role === "HO") {
+    const allowed = await isHoSessionEntraAllowed(access.user_id);
+    if (!allowed) return null;
+  }
+  return access;
 }
 
 /**

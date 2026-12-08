@@ -20,6 +20,7 @@ import {
   verifyPin,
 } from "@/services/crypto";
 import { turnstileFailureMessage } from "@/lib/auth/turnstile";
+import { isHoSessionEntraAllowed } from "@/lib/districtSso";
 import type { Role } from "@/lib/types";
 
 // ─── Tunable security parameters ─────────────────────────────────────────────
@@ -307,6 +308,18 @@ export async function revalidateOnReconnect(userId?: string): Promise<Revalidati
   if (!isWithinAccessWindow(access.start_date, access.end_date)) {
     currentSession = null;
     return { ok: false, reason: "expired", message: "Access period is not active." };
+  }
+
+  // Per-District Microsoft Entra enforcement (FEAT-005), GATED OFF by default. For an
+  // HO, re-validation also requires a session that satisfies any enforced District's
+  // Entra gate. With nothing enforced isHoSessionEntraAllowed returns true, so existing
+  // HO reconnect behaviour is unchanged; a denied session fails closed (Req 6.6).
+  if ((access.role as Role) === "HO") {
+    const entraAllowed = await isHoSessionEntraAllowed(credential.userId);
+    if (!entraAllowed) {
+      currentSession = null;
+      return { ok: false, reason: "revoked", message: "District sign-in is required for this Head Office account." };
+    }
   }
 
   // Reconcile server role into the credential and re-scope the session (Req 6.5).
