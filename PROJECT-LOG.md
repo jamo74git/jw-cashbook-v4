@@ -6,7 +6,7 @@
 
 ---
 
-## CURRENT STATE  (as of 2026-11-28)
+## CURRENT STATE  (as of 2026-12-09)
 
 **Repo / branch**
 - Repo: `github.com/jamo74git/jw-cashbook-v4` (also OneDrive-synced).
@@ -29,14 +29,14 @@ dashboard, but that does NOT mean live). Preserve its objects + test data. Do no
 schema/policy/bucket changes or deploy unless a task explicitly authorises it.
 
 **Edge Functions deployed on `cwdyixafvylzgtpsfmwr`:** `verify-turnstile` (v1, verify_jwt=false)
-and — as of 2026-11-28 — `admin-write` (v1, verify_jwt=false; HO-only privileged writer, the one
-authorized deploy for the User Management regression fix). No other backend change was made.
+and `admin-write` (**v3**, verify_jwt=false; HO-only privileged writer). admin-write actions:
+list_users, create_user, update_user, create_officer, update_officer, create_hierarchy,
+update_hierarchy, create_congregation, update_congregation (v2), update_overseership_sage (v3).
 
-**Known-blocked, NOT fixed (needs user authorization):** HO congregation create/edit
-(`/ho/congregations`) is blocked because `congregations` has RLS enabled with only a SELECT policy
-(no INSERT/UPDATE) and `hierarchy_id` is NOT NULL with no trigger to populate it. The design-faithful
-fix is a schema/RLS migration (add district-scoped HO INSERT/UPDATE policy + populate `hierarchy_id`),
-which this task did not authorize. User management + officer create/edit now work via `admin-write`.
+**HO congregation create/edit — FIXED (FEAT-001, authorised ho-superadmin-entra task).** No
+longer blocked: `ho_create_congregation`/`ho_update_congregation` SECURITY DEFINER RPCs
+(service_role-only, in-RPC District authority) called by admin-write; CongregationsScreen routes
+through adminApi. Live-verified (in-scope create/reopen, out-of-scope 42501, no orphan node).
 
 **Applied + recorded migrations** (all live on the dev/demo backend, verified):
 - `20261102210349_officers_interim_fields`
@@ -45,6 +45,9 @@ which this task did not authorize. User management + officer create/edit now wor
 - `20261105130000_tranche4_proof_access`
 - `20261105140000_banked_cash_deposit`
 - `20261105150000_fix_guard_enum`
+- `20261209120000_ho_create_congregation` (FEAT-001)
+- `20261209130000_overseership_sage_meta` (FEAT-002; adds sage_updated_by/at only)
+- `20261209131000_set_overseership_sage` (FEAT-002; service_role-only writer RPC)
 
 **Verified this cycle (authenticated UAT via Auth REST + MCP read-only):**
 - Two-person sign-off: submit RPC works; direct status UPDATE denied by trigger guards;
@@ -79,7 +82,7 @@ launch decision (see Open items).
 - Shared test-user passwords are being ROTATED — do not rely on any password in old notes.
 
 **Local working-tree notes:** `src/audit/ProofLink.tsx` has a pre-existing whitespace-only
-uncommitted change — leave it untouched. Baselines: vitest ~224 pass; lint = 1 pre-existing
+uncommitted change — leave it untouched. Baselines: vitest 269 pass; lint = 1 pre-existing
 error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 
 **Specs authored, NOT built, migrations NOT applied (revised 2026-11-27; awaiting user decisions)**
@@ -119,6 +122,30 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-09 — ho-superadmin-entra FEAT-001 + FEAT-002 (congregation RPCs, Sage settings + export)
+- FEAT-001: server-side HO Create/Reopen Congregation. Migration `20261209120000` added
+  `ho_create_congregation`/`ho_update_congregation` (SECURITY DEFINER, service_role-only,
+  in-RPC District authority -> 42501). admin-write v2 (+create/update_congregation);
+  CongregationsScreen routes through adminApi (no direct client insert/update). Live-verified
+  via SYNTH begin/rollback (in-scope create+update PASS, out-of-scope 42501, 0 orphan nodes).
+- FEAT-002: Overseership Sage settings + Sage-coded export. Two small migration batches
+  (get_advisors after each, no new ERRORs): `20261209130000` added only `sage_updated_by`/
+  `sage_updated_at` (10 code cols already live from 20261208141622); `20261209131000` added
+  `set_overseership_sage` (SECURITY DEFINER, service_role-only, 42501 gate, writes 10 TEXT
+  codes verbatim/leading-zeros, stamps updater/at). admin-write v3 (+update_overseership_sage).
+  New `admin.sage_settings` matrix key (HO 'M'); `/ho/sage` SageSettingsScreen (matrix-gated);
+  `src/lib/sageExport.ts` builds a reconciled, code-tagged CSV (section->account map, Officers'
+  Fund zero/flagged, optional slots need label+code, missing-code flagged, papaparse
+  escapeFormulae) + `sageExport.test.ts` (5 tests). Live SYNTH verify (begin/rollback):
+  in-scope write PASS with leading zeros preserved + updater/at stamped; out-of-scope 42501;
+  nothing persisted.
+- Only new advisor: INFO unindexed FK `overseerships_sage_updated_by_fkey` (stamp col, no
+  index warranted). typecheck 0 / lint baseline / 269 tests / build ok.
+- PENDING USER: admin-write HTTP gate round-trip + Vercel Preview /ho/sage click-through
+  (connector cannot mint a user JWT). PENDING FINANCE: final Sage import layout unvalidated.
+  PRODUCT: no pre-existing cashbook export existed — the export surface was built as a
+  per-Overseership CSV on /ho/sage; confirm intended surface with the user.
 
 ### 2026-11-28 — HO User Management regression fixed (admin-write deployed)
 - Root cause: the Next.js->Vite migration (`70b5e705`) moved HO admin writes from `/api/admin/*`
