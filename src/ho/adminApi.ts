@@ -6,8 +6,9 @@
 // queries; only mutations that must bypass RLS go through here.
 //
 // NOTE: `admin-write` must be deployed with these action handlers for writes to work
-// at runtime. Congregation CRUD is a direct client write (RLS-gated) and does NOT use
-// this helper — matching the original.
+// at runtime. Congregation create/update also route through here (the HO-gated Edge
+// Function calls the ho_create_congregation/ho_update_congregation RPCs) because
+// congregations has SELECT-only RLS, so a direct client write cannot insert/update.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { createClient } from "@/lib/supabase/client";
@@ -33,6 +34,8 @@ export const adminApi = {
   updateUser: (p: Record<string, unknown>) => invoke("update_user", p),
   createOfficer: (p: Record<string, unknown>) => invoke("create_officer", p),
   updateOfficer: (p: Record<string, unknown>) => invoke("update_officer", p),
+  createCongregation: (p: Record<string, unknown>) => invoke<{ id: string }>("create_congregation", p),
+  updateCongregation: (p: Record<string, unknown>) => invoke("update_congregation", p),
   createHierarchy: (p: Record<string, unknown>) => invoke("create_hierarchy", p),
   updateHierarchy: (p: Record<string, unknown>) => invoke("update_hierarchy", p),
 };

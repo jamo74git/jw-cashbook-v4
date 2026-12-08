@@ -3,6 +3,7 @@
 // Function). Ported from f6145ff1.
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { adminApi } from "@/ho/adminApi";
 import { getUserAccess, hasPermission } from "@/lib/permissions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -89,9 +90,10 @@ export function CongregationsScreen() {
 
   async function handleSave() {
     if (!editCong) return;
+    setError(null);
     setSaving(true);
-    const { data: { user } } = await supabase.auth.getUser();
-    const { error: e } = await supabase.from("congregations").update({
+    const res = await adminApi.updateCongregation({
+      id: editCong.id,
       property_status: editForm.property_status,
       water_meter_number: editForm.water_meter_number || null,
       electricity_meter_number: editForm.electricity_meter_number || null,
@@ -99,11 +101,9 @@ export function CongregationsScreen() {
       physical_address: editForm.physical_address || null,
       contact_number: editForm.contact_number || null,
       gps_location: editForm.gps_location || null,
-      updated_at: new Date().toISOString(),
-      updated_by: user?.id,
-    }).eq("id", editCong.id);
+    });
     setSaving(false);
-    if (e) { setError(e.message); return; }
+    if (!res.ok) { setError(res.error ?? "Failed to update congregation"); return; }
     setToast(`${editCong.name} updated`); setEditCong(null); await loadData();
   }
 
@@ -112,13 +112,13 @@ export function CongregationsScreen() {
     if (!newName.trim() || !newCode.trim()) { setError("Congregation name and code are required"); return; }
     if (!newOverseership) { setError("Please select an overseership"); return; }
     setSaving(true);
-    const { error: e } = await supabase.from("congregations").insert({
+    const res = await adminApi.createCongregation({
       name: newName.trim(), code: newCode.trim(), overseership_id: newOverseership,
       physical_address: newAddress.trim() || null, gps_location: newGps.trim() || null,
       contact_number: newContact.trim() || null, property_status: newPropertyStatus,
     });
     setSaving(false);
-    if (e) { setError(e.message); return; }
+    if (!res.ok) { setError(res.error ?? "Failed to create congregation"); return; }
     setToast(`Congregation "${newName.trim()}" created`);
     setNewName(""); setNewCode(""); setNewOverseership(""); setNewAddress(""); setNewGps(""); setNewContact(""); setNewPropertyStatus("unknown"); setShowCreate(false);
     await loadData();

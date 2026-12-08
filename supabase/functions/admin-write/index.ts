@@ -13,6 +13,8 @@
 // Action router — ports the seven handlers from the original /api/admin/* routes
 // (f6145ff1): list_users, create_user, update_user, create_officer, update_officer,
 // create_hierarchy, update_hierarchy. list_users is a read; the rest are writes.
+// create_congregation/update_congregation call the SECURITY DEFINER RPCs
+// ho_create_congregation/ho_update_congregation (District-authority re-checked in-RPC).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // deno-lint-ignore-file no-explicit-any
@@ -191,6 +193,47 @@ async function updateOfficer(admin: SupabaseClient, body: any): Promise<Response
   return json({ success: true });
 }
 
+async function createCongregation(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { name, code, overseership_id } = body;
+  if (!name || !code || !overseership_id) {
+    return json({ error: "Missing required fields: name, code, overseership_id" }, 400);
+  }
+  const { data, error } = await admin.rpc("ho_create_congregation", {
+    p_actor: callerId,
+    p_name: name,
+    p_code: code,
+    p_overseership_level_id: overseership_id,
+    p_address: body.physical_address ?? null,
+    p_gps: body.gps_location ?? null,
+    p_contact: body.contact_number ?? null,
+    p_property_status: body.property_status ?? "unknown",
+  });
+  if (error) {
+    return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  }
+  return json({ success: true, id: data });
+}
+
+async function updateCongregation(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { id } = body;
+  if (!id) return json({ error: "Congregation id required" }, 400);
+  const { error } = await admin.rpc("ho_update_congregation", {
+    p_actor: callerId,
+    p_id: id,
+    p_property_status: body.property_status ?? null,
+    p_water_meter_number: body.water_meter_number ?? null,
+    p_electricity_meter_number: body.electricity_meter_number ?? null,
+    p_admin_elder_id: body.admin_elder_id ?? null,
+    p_physical_address: body.physical_address ?? null,
+    p_contact_number: body.contact_number ?? null,
+    p_gps_location: body.gps_location ?? null,
+  });
+  if (error) {
+    return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  }
+  return json({ success: true });
+}
+
 async function createHierarchy(admin: SupabaseClient, body: any): Promise<Response> {
   const { name, code, level_type, parent_id } = body;
   if (!name || !code || !level_type) return json({ error: "name, code, level_type required" }, 400);
@@ -273,6 +316,10 @@ Deno.serve(async (req: Request) => {
         return await createOfficer(supabaseAdmin, payload);
       case "update_officer":
         return await updateOfficer(supabaseAdmin, payload);
+      case "create_congregation":
+        return await createCongregation(supabaseAdmin, userData.user.id, payload);
+      case "update_congregation":
+        return await updateCongregation(supabaseAdmin, userData.user.id, payload);
       case "create_hierarchy":
         return await createHierarchy(supabaseAdmin, payload);
       case "update_hierarchy":
