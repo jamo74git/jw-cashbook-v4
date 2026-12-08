@@ -119,3 +119,93 @@ Overseership Westrand 10000000-…-005 (in Gauteng, in-scope).
   401 / non-HO 403 / unknown-action 400 gate is the SAME verbatim gate FEAT-001 confirmed).
 - Vercel Preview browser click-through of /ho/sage (edit + save + Download Sage Export).
 
+---
+
+# FEAT-003 — Morriscom Super Admin tier + super-admin-only DHO imports + View-as
+
+Project ref confirmed `cwdyixafvylzgtpsfmwr` (ACTIVE_HEALTHY, PG 17.11) read-only before
+applying. HARD MIGRATION GATE already satisfied in FEAT-001 (owner confirmed ref + fresh
+recovery point for the task). Applied in small batches, advisors after each.
+
+## Batch 4 — migration `super_admin_grant` (APPLIED, {"success":true})
+Contents: `public.super_admins(user_id pk -> auth.users on delete cascade, status
+check active|revoked, approved_by, created_at, notes)` with RLS; SECURITY DEFINER
+`public.is_super_admin(uid)` (search_path=''); restrictive super-admin-only SELECT policy;
+service_role-only SECURITY DEFINER RPCs `super_admin_list/grant/revoke` (each re-checks
+is_super_admin(p_actor), raises 42501; revoke blocks self-revoke 22023). No data change.
+EXECUTE: is_super_admin -> {authenticated, service_role}; management RPCs -> {service_role}.
+
+Rollback (run in the Supabase SQL editor — MCP auto-cancels DROP):
+```sql
+drop function if exists public.super_admin_revoke(uuid, uuid);
+drop function if exists public.super_admin_grant(uuid, uuid, text);
+drop function if exists public.super_admin_list(uuid);
+drop policy if exists super_admins_read_self_tier on public.super_admins;
+drop function if exists public.is_super_admin(uuid);
+drop table if exists public.super_admins;
+```
+
+## Batch 4b — migration `super_admins_policy_initplan` (APPLIED, {"success":true})
+Non-destructive `alter policy super_admins_read_self_tier ... using
+(public.is_super_admin((select auth.uid())))` so auth.uid() is evaluated once per query
+(avoids the auth_rls_initplan advisor). Rollback: re-run batch 4's `create policy` form.
+
+### get_advisors after batch 4 (+4b) vs baseline
+Security — NO new ERRORs. One EXPECTED new WARN:
+- `authenticated_security_definer_function_executable` now 14 (was 13): the added one is
+  `public.is_super_admin(uid)`. INTENTIONAL — it must be executable by `authenticated` for
+  the RLS policy on super_admins and for grant-driven client gating; it only returns a
+  boolean for a given uid. The management RPCs (super_admin_list/grant/revoke) are
+  service_role-only and do NOT appear here (lockdown confirmed). All other security
+  findings identical to baseline (rls_enabled_no_policy cashbook_op_ledger;
+  function_search_path_mutable get_week_number; assign_officer_code anon+auth;
+  leaked-password disabled).
+Performance — NO new ERRORs. Deltas (both negligible, tiny admin table):
+- `unindexed_foreign_keys` +1 INFO: `super_admins_approved_by_fkey` (no covering index
+  warranted — rarely queried by approved_by).
+- `auth_rls_initplan`: resolved by batch 4b (policy wraps auth.uid() in a subselect), so
+  NOT added. All other perf findings pre-existing.
+
+## admin-write redeploy (authorised) — version 4, verify_jwt:false
+Gate extended to active HO OR is_super_admin(uid). Added actions list/grant/revoke_super_admin
+(separate path; RPCs re-check is_super_admin). All prior handlers byte-for-byte unchanged.
+
+## SYNTH-FEAT003 authority verification (DB-layer, begin/rollback — NOTHING persisted)
+Fixtures: super actor = demo HO `98e4791c-dfe3-4571-b8d5-bd3496acba7d`; targets
+`2d1c0c9a-...` and `4ceca614-...` (all real auth.users).
+- Positive (begin/rollback): actor_is_super=true; grant target1 then revoke target1 ->
+  is_super(target1)=false; is_super(unknown)=false; super_admin_list(as super)=2 rows. PASS.
+- Denial: super_admin_list(non-super) -> 42501 SUPER_ADMIN_FORBIDDEN; super_admin_grant
+  (non-super) -> 42501; super_admin_revoke(self) -> 22023 SUPER_ADMIN_NO_SELF_REVOKE. PASS.
+- Post-run: super_admins row count = 0 (nothing persisted; demo data intact). Grants:
+  list/grant NOT executable by authenticated (false); grant executable by service_role
+  (true); is_super_admin executable by authenticated (true, by design); authenticated
+  cannot INSERT into super_admins (false). Lockdown confirmed.
+
+## BLOCKED — the two DHO patch migrations + the super-admin reauth are NOT applied live
+`20261128200000_dho_imports.sql` and `20261128201000_dho_import_reference_rls.sql` (the
+patch) and `20261209141000_dho_import_super_admin_reauth.sql` (this FEAT) are authored,
+reviewed and committed but NOT applied to the live backend. `201000` has HIGH blast radius
+(rewrites get_my_hierarchy_ids + assign_officer_code; adds restrictive read policies on
+officers/congregations/hierarchy_levels/congregation_settings/cashbook_attachment/audit_log).
+The environment gate requires passing an effective-RLS + capture/offline-sync/interim-officer/
+login/audit regression on a disposable stack BEFORE applying even to this dev/demo backend.
+No disposable stack is available (no Docker, no pglite) and the connector cannot mint user
+JWTs to exercise effective RLS as different authenticated users against the live schema, so
+that regression cannot be run here. Consequently import-* Edge functions are NOT deployed and
+their secrets (CASHBOOK_IMPORT_ALLOWED_ORIGINS / _INVITE_URL / _PUBLISHABLE_KEY) are NOT set.
+Rollback for those three, once applied, is the reverse-order drops documented in each file
+header / the DHO handoff.
+
+## Toolchain test evidence (FEAT-003)
+- `node tests/imports/check.mjs` — PASS (all 6 assertions) on PGlite PostgreSQL 17.5 after a
+  temporary `npm install --no-save @electric-sql/pglite@0.3.14` (node_modules only; no
+  package.json / package-lock.json drift — confirmed via git status). This validates the two
+  UNMODIFIED DHO base migrations' mechanics (scope isolation, atomic congregation create,
+  officer-code generation, transaction rollback, restrictive reference/attachment reads +
+  grants, invite state machine). It does NOT exercise the super-admin reauth migration.
+- `deno test supabase/functions/_shared/dho-import.test.ts` — SKIPPED: Deno is not installed
+  on this machine (missing toolchain). Report to run where Deno is available.
+- Local suite (every item): `npm run typecheck` 0 errors; `npm run lint` baseline (1
+  pre-existing error `_params` + 6 warnings); `npm test` 273 pass; `npm run build` ok.
+

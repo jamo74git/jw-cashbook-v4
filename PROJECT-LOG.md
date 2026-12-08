@@ -8,6 +8,17 @@
 
 ## CURRENT STATE  (as of 2026-12-09)
 
+> **FEAT-003 (ho-superadmin-entra) landed on `feat/treasurer-dashboard-v1`** — Morriscom
+> Super Admin tier (above HO), super-admin-only DHO imports (re-authored from the patch),
+> and a read-only View-as lens. LIVE on `cwdyixafvylzgtpsfmwr`: migration `super_admin_grant`
+> (+ `super_admins_policy_initplan`) applied, advisors clean (one intended is_super_admin WARN),
+> SYNTH begin/rollback verified, `admin-write` redeployed **v4** (gate = HO OR is_super_admin;
+> + list/grant/revoke_super_admin). BLOCKED: the two DHO migrations + the reauth are authored/
+> committed but NOT applied live (HIGH-blast-radius reference RLS needs a disposable-stack
+> effective-RLS/capture/sync/login/audit regression that the connector cannot run; import-*
+> functions therefore NOT deployed). BLOCKER for the user: seed the FIRST super admin via the
+> SQL editor. See `.agents/tasks/ho-superadmin-entra/` (FEAT-003.json + migration-batches.md).
+
 **Repo / branch**
 - Repo: `github.com/jamo74git/jw-cashbook-v4` (also OneDrive-synced).
 - Working branch: `feat/treasurer-dashboard-v1`. Pushed tip = `8615ea15` (origin). Local tip is
@@ -29,9 +40,11 @@ dashboard, but that does NOT mean live). Preserve its objects + test data. Do no
 schema/policy/bucket changes or deploy unless a task explicitly authorises it.
 
 **Edge Functions deployed on `cwdyixafvylzgtpsfmwr`:** `verify-turnstile` (v1, verify_jwt=false)
-and `admin-write` (**v3**, verify_jwt=false; HO-only privileged writer). admin-write actions:
-list_users, create_user, update_user, create_officer, update_officer, create_hierarchy,
-update_hierarchy, create_congregation, update_congregation (v2), update_overseership_sage (v3).
+and `admin-write` (**v4**, verify_jwt=false; gate = active HO **OR** is_super_admin(uid)). admin-write
+actions: list_users, create_user, update_user, create_officer, update_officer, create_hierarchy,
+update_hierarchy, create_congregation, update_congregation (v2), update_overseership_sage (v3),
+list/grant/revoke_super_admin (v4 — separate path, RPCs re-check is_super_admin). The import-*
+functions are NOT deployed (blocked; see FEAT-003 note above).
 
 **HO congregation create/edit — FIXED (FEAT-001, authorised ho-superadmin-entra task).** No
 longer blocked: `ho_create_congregation`/`ho_update_congregation` SECURITY DEFINER RPCs
@@ -48,6 +61,11 @@ through adminApi. Live-verified (in-scope create/reopen, out-of-scope 42501, no 
 - `20261209120000_ho_create_congregation` (FEAT-001)
 - `20261209130000_overseership_sage_meta` (FEAT-002; adds sage_updated_by/at only)
 - `20261209131000_set_overseership_sage` (FEAT-002; service_role-only writer RPC)
+- `super_admin_grant` + `super_admins_policy_initplan` (FEAT-003; super_admins table +
+  is_super_admin() + super-admin-only RLS + service_role-only management RPCs)
+- NOT YET APPLIED (authored/committed, blocked on disposable-stack RLS regression):
+  `20261128200000_dho_imports`, `20261128201000_dho_import_reference_rls` (DHO patch),
+  `20261209141000_dho_import_super_admin_reauth` (FEAT-003 super-admin re-authorisation)
 
 **Verified this cycle (authenticated UAT via Auth REST + MCP read-only):**
 - Two-person sign-off: submit RPC works; direct status UPDATE denied by trigger guards;
@@ -122,6 +140,29 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-09 — ho-superadmin-entra FEAT-003 (Morriscom Super Admin, DHO imports re-auth, View-as)
+- Applied DHO patch unmodified as starting point (commit f8a57562): ImportsScreen,
+  AcceptInvitationPage, import-* functions + _shared, migrations 20261128200000/201000,
+  tests/imports, edits to App/HOAdminLayout/client.ts/config.toml.
+- Super Admin tier (commit 1392a6aa): `super_admins` + `is_super_admin()` + super-admin-only
+  RLS + service_role-only `super_admin_list/grant/revoke` RPCs. admin-write gate extended to
+  HO OR is_super_admin; separate list/grant/revoke_super_admin actions (HO can never reach).
+  Imports moved OFF the HO cell to the Super-Admin-only `/superadmin` route; HO sidebar links
+  super-admin-gated. View-as read-only lens (ViewAsProvider + banner + SuperAdminScreen entry;
+  VIEW_AS_ENTER/EXIT audit under the real identity; never elevates — RLS stays on real id).
+  Import re-auth migration re-points assert_scope/dho_import_apostleships onto is_super_admin
+  (preserves apostleship-under-district + invite state machine); dho_districts left intact for
+  reference RLS.
+- LIVE on cwdyixafvylzgtpsfmwr: migration `super_admin_grant` + `super_admins_policy_initplan`
+  applied; advisors no new ERRORs (one intended is_super_admin WARN); SYNTH begin/rollback
+  verified (grant/revoke/list/is_super correct; non-super -> 42501; self-revoke -> 22023;
+  0 rows persisted); admin-write redeployed v4. `node tests/imports/check.mjs` PASS on PGlite
+  PG17.5 (temp pglite, no lockfile drift); deno test skipped (no Deno).
+- BLOCKED (not applied live): DHO migrations 20261128200000/201000 + reauth 20261209141000 —
+  HIGH-blast-radius reference RLS needs a disposable-stack effective-RLS/capture/sync/login/
+  audit regression the connector can't run; import-* not deployed. USER must seed the first
+  super admin via the SQL editor. Local suite: typecheck 0 / lint baseline / test 273 / build ok.
 
 ### 2026-12-09 — ho-superadmin-entra FEAT-001 + FEAT-002 (congregation RPCs, Sage settings + export)
 - FEAT-001: server-side HO Create/Reopen Congregation. Migration `20261209120000` added

@@ -61,9 +61,11 @@ grant execute on function public.is_super_admin(uuid) to authenticated, service_
 grant select on public.super_admins to authenticated;
 revoke insert, update, delete on public.super_admins from authenticated, anon;
 
+-- auth.uid() wrapped in a scalar subselect so RLS evaluates it once per query
+-- (avoids the auth_rls_initplan advisor), per Supabase RLS performance guidance.
 create policy super_admins_read_self_tier on public.super_admins
   as restrictive for select to authenticated
-  using (public.is_super_admin(auth.uid()));
+  using (public.is_super_admin((select auth.uid())));
 
 -- ── Super-admin management RPCs (SEPARATE path, never reachable by an HO) ──────
 -- Each re-checks is_super_admin(p_actor) in-RPC and fails closed with 42501.
