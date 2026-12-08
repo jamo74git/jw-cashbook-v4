@@ -25,6 +25,7 @@ import { HOReview } from "@/review/HOReview";
 import { HOAdminLayout } from "@/ho/HOAdminLayout";
 import { ImportsScreen } from "@/ho/ImportsScreen";
 import { SuperAdminScreen } from "@/ho/SuperAdminScreen";
+import { DistrictSetupScreen } from "@/ho/DistrictSetupScreen";
 import { AcceptInvitationPage } from "@/features/auth/AcceptInvitationPage";
 import { isCurrentUserSuperAdmin } from "@/lib/permissions";
 import { ViewAsProvider } from "@/lib/viewAs";
@@ -237,6 +238,7 @@ export function App() {
           >
             <Route index element={<SuperAdminScreen />} />
             <Route path="imports" element={<ImportsScreen />} />
+            <Route path="district-setup" element={<DistrictSetupScreen />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/login" replace />} />

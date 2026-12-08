@@ -52,6 +52,16 @@ export const adminApi = {
   approveSuperAdminFactorReset: (p: { approval_id: string }) => invoke("approve_super_admin_factor_reset", p),
   beginSuperAdminRevocation: (p: { user_id: string }) => invoke<{ approval_id: string }>("begin_super_admin_revocation", p),
   approveSuperAdminRevocation: (p: { approval_id: string }) => invoke("approve_super_admin_revocation", p),
+  // Per-District Entra "District Setup" (FEAT-005). Super-Admin-only; the admin-write
+  // RPCs re-check is_super_admin, so an HO is denied (42501 -> 403) even by direct call.
+  listSsoConnections: () => invoke<{ connections: SsoConnectionRow[] }>("list_sso_connections", {}),
+  upsertSsoConnection: (p: {
+    id?: string; entra_tenant_id?: string; idp_connection_ref?: string; status?: string; label?: string; notes?: string;
+  }) => invoke<{ id: string }>("upsert_sso_connection", p),
+  listDistrictSso: () => invoke<{ districts: DistrictSsoRow[] }>("list_district_sso", {}),
+  setDistrictSso: (p: {
+    district_id: string; connection_id?: string | null; rollout_status?: string; cutover_date?: string | null; enforced?: boolean;
+  }) => invoke("set_district_sso", p),
 };
 
 export interface SuperAdminRow {
@@ -70,4 +80,27 @@ export interface SuperAdminApprovalRow {
   status: "pending" | "approved" | "rejected";
   created_at: string;
   decided_at: string | null;
+}
+
+export interface SsoConnectionRow {
+  id: string;
+  entra_tenant_id: string | null;
+  idp_connection_ref: string | null;
+  status: string;
+  label: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface DistrictSsoRow {
+  district_id: string;
+  district_name: string;
+  district_code: string;
+  connection_id: string | null;
+  entra_tenant_id: string | null;
+  idp_connection_ref: string | null;
+  connection_status: string | null;
+  rollout_status: string | null;
+  cutover_date: string | null;
+  enforced: boolean | null;
 }

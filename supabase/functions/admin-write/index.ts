@@ -353,6 +353,52 @@ async function approveSuperAdminRevocation(admin: SupabaseClient, callerId: stri
   return json({ success: true });
 }
 
+// ── Per-District Entra "District Setup" (FEAT-005) ────────────────────────────
+// SEPARATE super-admin-only path. Each RPC re-checks is_super_admin(p_actor) in-DB and
+// raises 42501 (-> 403) for an HO, so District SSO config is never reachable by an HO
+// even though an HO clears the top-level gate as HO.
+
+async function listSsoConnections(admin: SupabaseClient, callerId: string): Promise<Response> {
+  const { data, error } = await admin.rpc("sso_connection_list", { p_actor: callerId });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ connections: data ?? [] });
+}
+
+async function upsertSsoConnection(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { data, error } = await admin.rpc("sso_connection_upsert", {
+    p_actor: callerId,
+    p_id: body.id ?? null,
+    p_entra_tenant_id: body.entra_tenant_id ?? null,
+    p_idp_connection_ref: body.idp_connection_ref ?? null,
+    p_status: body.status ?? null,
+    p_label: body.label ?? null,
+    p_notes: body.notes ?? null,
+  });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true, id: data });
+}
+
+async function listDistrictSso(admin: SupabaseClient, callerId: string): Promise<Response> {
+  const { data, error } = await admin.rpc("district_sso_list", { p_actor: callerId });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ districts: data ?? [] });
+}
+
+async function setDistrictSso(admin: SupabaseClient, callerId: string, body: any): Promise<Response> {
+  const { district_id } = body;
+  if (!district_id) return json({ error: "district_id required" }, 400);
+  const { error } = await admin.rpc("district_sso_set", {
+    p_actor: callerId,
+    p_district_id: district_id,
+    p_connection_id: body.connection_id ?? null,
+    p_rollout_status: body.rollout_status ?? null,
+    p_cutover_date: body.cutover_date ?? null,
+    p_enforced: body.enforced ?? false,
+  });
+  if (error) return json({ error: error.message }, (error as any).code === "42501" ? 403 : 400);
+  return json({ success: true });
+}
+
 async function createHierarchy(admin: SupabaseClient, body: any): Promise<Response> {
   const { name, code, level_type, parent_id } = body;
   if (!name || !code || !level_type) return json({ error: "name, code, level_type required" }, 400);
@@ -473,6 +519,14 @@ Deno.serve(async (req: Request) => {
         return await beginSuperAdminRevocation(supabaseAdmin, userData.user.id, payload);
       case "approve_super_admin_revocation":
         return await approveSuperAdminRevocation(supabaseAdmin, userData.user.id, payload);
+      case "list_sso_connections":
+        return await listSsoConnections(supabaseAdmin, userData.user.id);
+      case "upsert_sso_connection":
+        return await upsertSsoConnection(supabaseAdmin, userData.user.id, payload);
+      case "list_district_sso":
+        return await listDistrictSso(supabaseAdmin, userData.user.id);
+      case "set_district_sso":
+        return await setDistrictSso(supabaseAdmin, userData.user.id, payload);
       case "create_hierarchy":
         return await createHierarchy(supabaseAdmin, payload);
       case "update_hierarchy":

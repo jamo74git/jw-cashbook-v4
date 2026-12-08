@@ -27,6 +27,7 @@ const NAV: { to: string; label: string; end?: boolean }[] = [
 const SUPER_ADMIN_NAV: { to: string; label: string }[] = [
   { to: "/superadmin", label: "Super Admin" },
   { to: "/superadmin/imports", label: "DHO Imports" },
+  { to: "/superadmin/district-setup", label: "District Setup" },
 ];
 
 export function HOAdminLayout() {

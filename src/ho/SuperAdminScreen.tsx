@@ -178,8 +178,9 @@ export function SuperAdminScreen() {
         </p>
       </header>
 
-      <nav className="text-sm">
+      <nav className="flex gap-4 text-sm">
         <Link to="/superadmin/imports" className="text-primary underline">DHO Imports →</Link>
+        <Link to="/superadmin/district-setup" className="text-primary underline">District Setup →</Link>
       </nav>
 
       {error && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
