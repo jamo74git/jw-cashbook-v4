@@ -62,22 +62,6 @@ export function SuperAdminScreen() {
     }
   }
 
-  async function grant() {
-    if (!newUserId.trim() || busy) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    const res = await adminApi.grantSuperAdmin({ user_id: newUserId.trim(), notes: newNotes.trim() || undefined });
-    if (!res.ok) setError(res.error ?? "Grant failed.");
-    else {
-      setStatus("Super Admin granted.");
-      setNewUserId("");
-      setNewNotes("");
-      await load();
-    }
-    setBusy(false);
-  }
-
   async function revoke(userId: string) {
     if (busy) return;
     setBusy(true);
@@ -292,10 +276,11 @@ export function SuperAdminScreen() {
       <MfaEnrollment />
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold">Grant Super Admin</h2>
+        <h2 className="text-sm font-semibold">Add a Super Admin</h2>
         <p className="text-xs text-muted-foreground">
-          Enter the Supabase Auth user id. Subsequent operators should go through the MFA + independent-approval
-          process (FEAT-004) before activation.
+          Enter the Supabase Auth user id. New operators go through the MFA + independent-approval process: this
+          registers a pending operator and opens a request that a DIFFERENT Super Admin must approve before access
+          is granted. The very first operator is seeded by the project owner directly, outside the app.
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <label className="block text-xs">
@@ -324,20 +309,7 @@ export function SuperAdminScreen() {
           >
             Request activation
           </button>
-          <button
-            type="button"
-            disabled={busy || !newUserId.trim()}
-            onClick={() => { void grant(); }}
-            className="rounded border px-3 py-1.5 text-xs hover:bg-muted"
-          >
-            Grant now
-          </button>
         </div>
-        <p className="text-[11px] text-muted-foreground">
-          <strong>Request activation</strong> registers a pending operator and opens an approval for a second
-          Super Admin — the MFA + independent-approval path for new operators. <strong>Grant now</strong> is the
-          controlled project-owner path for the first operator.
-        </p>
       </section>
 
       <section className="space-y-2">

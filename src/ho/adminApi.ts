@@ -41,7 +41,9 @@ export const adminApi = {
   updateHierarchy: (p: Record<string, unknown>) => invoke("update_hierarchy", p),
   // Super-admin management (separate path; admin-write RPCs re-check is_super_admin).
   listSuperAdmins: () => invoke<{ super_admins: SuperAdminRow[] }>("list_super_admins", {}),
-  grantSuperAdmin: (p: { user_id: string; notes?: string }) => invoke("grant_super_admin", p),
+  // No direct-grant method: subsequent operators are added only via the MFA +
+  // independent-approval workflow below. The server also gates grant_super_admin to
+  // the bootstrap case (no active super admin) as defence in depth.
   revokeSuperAdmin: (p: { user_id: string }) => invoke("revoke_super_admin", p),
   // MFA + independent-approval workflow (FEAT-004). A DIFFERENT super admin must
   // approve; the server enforces approver != operator and (for super callers) aal2.
