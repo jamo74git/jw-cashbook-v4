@@ -114,6 +114,20 @@ const PERMISSIONS: Record<string, Record<Role, PermCode>> = {
   // Elder authoritative (S); Chairperson fallback override (O, audited).
   "month.bulk_submit_to_overseer": { HO: "-", Apostle: "-", Overseer: "-", Elder: "S", Chairperson: "O", Auditor: "-", Treasurer: "-", Secretary: "-" },
 
+  // ── Offline PIN eligibility (shared-device offline handoff) ───────────────
+  // ONE capability that sign-in, profile settings, the offline account picker and PIN
+  // unlock all consult, so no screen keeps its own role-name list (steering #1). The
+  // code encodes the rule:
+  //   "V" — unconditionally offline-eligible in that role context (Treasurer, Chairperson,
+  //         Auditor).
+  //   "O" — eligible ONLY where the SAME assignment already grants capture authority
+  //         (Elder): isOfflinePinEligible re-checks capture.create through the matrix.
+  //   "-" — online-only in that role context (Super Admin is a separate grant, not a
+  //         hierarchy role; HO, Apostle, Overseer, and Secretary stay online-only — the
+  //         Secretary is thereby excluded from offline PIN setup, the picker, and offline
+  //         financial caching). Fail-closed: any unknown role resolves to "-".
+  "offline.pin_eligible": { HO: "-", Apostle: "-", Overseer: "-", Elder: "O", Chairperson: "V", Auditor: "V", Treasurer: "V", Secretary: "-" },
+
   // ── Admin ───────────────────────────────────────────────────────────────
   "admin.manage_users": { HO: "M", Apostle: "-", Overseer: "-", Elder: "-", Chairperson: "-", Auditor: "-", Treasurer: "-", Secretary: "-" },
   "admin.manage_congregations": { HO: "M", Apostle: "-", Overseer: "-", Elder: "-", Chairperson: "-", Auditor: "-", Treasurer: "-", Secretary: "-" },
@@ -146,6 +160,34 @@ export const CAPTURE_R0_CONFIRM = "capture.r0_confirm";
 export const CAPTURE_ADVANCE = "capture.advance";
 export const MONTH_SUBMIT = "month.bulk_submit_to_overseer";
 export const OFFICER_FAITHFULNESS_VIEW = "dashboard.officer_faithfulness";
+
+// Offline PIN eligibility capability key. The single question every offline-path screen
+// (sign-in, profile settings, account picker, PIN unlock, offline caching) asks about a
+// user's assignment FOR a congregation. Consume via isOfflinePinEligible — never a
+// role-string comparison (steering #1).
+export const OFFLINE_PIN_ELIGIBLE = "offline.pin_eligible";
+
+/**
+ * Is a user holding `role` for a given assignment/congregation eligible to set up and
+ * use an offline PIN (and have financial data cached) for THAT context?
+ *
+ * Matrix-routed and fail-closed:
+ *   - "-"  -> not eligible (HO, Apostle, Overseer, Secretary, and any unknown role).
+ *   - "O"  -> eligible ONLY where the same role context already grants capture authority
+ *             (Elder covering for an absent Treasurer/Chairperson): re-checked through
+ *             capture.create in the matrix, never a role string.
+ *   - else -> eligible (Treasurer, Chairperson, Auditor).
+ *
+ * Per-assignment by construction: callers pass the role resolved for a specific
+ * assignment/congregation, so a mixed-role user is evaluated independently per context
+ * and offline access stays within the eligible assignment.
+ */
+export function isOfflinePinEligible(role: Role): boolean {
+  const code = getPermission(role, OFFLINE_PIN_ELIGIBLE);
+  if (code === "-") return false;
+  if (code === "O") return hasPermission(role, "capture.create");
+  return true;
+}
 
 // ─── Core Permission Check Functions ────────────────────────────────────────
 

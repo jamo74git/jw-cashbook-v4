@@ -21,6 +21,7 @@ import {
 } from "@/services/crypto";
 import { turnstileFailureMessage } from "@/lib/auth/turnstile";
 import { isHoSessionEntraAllowed } from "@/lib/districtSso";
+import { isOfflinePinEligible } from "@/lib/permissions";
 import type { Role } from "@/lib/types";
 
 // ─── Tunable security parameters ─────────────────────────────────────────────
@@ -40,16 +41,19 @@ export interface OfflineSession {
 
 export type ActivationResult =
   | { ok: true; credential: CachedCredential }
-  | { ok: false; reason: "offline" | "turnstile" | "auth" | "no_access" | "error"; message: string };
+  | { ok: false; reason: "offline" | "turnstile" | "auth" | "no_access" | "ineligible" | "error"; message: string };
 
 export type UnlockResult =
   | { ok: true; session: OfflineSession }
   | {
       ok: false;
-      reason: "no_credential" | "locked" | "integrity" | "bad_pin";
+      reason: "no_credential" | "locked" | "integrity" | "bad_pin" | "ineligible";
       message: string;
       remainingAttempts?: number;
     };
+
+const OFFLINE_INELIGIBLE_MSG =
+  "This role is online-only. Offline access is not available for this account.";
 
 export type RevalidationResult =
   | { ok: true; role: Role }
@@ -164,6 +168,14 @@ export async function activateOffline(input: {
     return { ok: false, reason: "no_access", message: "Access is restricted to registered members." };
   }
 
+  // Step 2b: offline PIN eligibility is matrix-routed (single source of truth). An
+  // online-only role (Super Admin grant, HO, Apostle, Overseer, Secretary) is refused
+  // here so no PIN credential is ever minted for it. Fail-closed.
+  if (!isOfflinePinEligible(access.role as Role)) {
+    await supabase.auth.signOut();
+    return { ok: false, reason: "ineligible", message: OFFLINE_INELIGIBLE_MSG };
+  }
+
   // Step 3: derive credential material and persist (raw PIN never stored).
   const iterations = input.iterations ?? DEFAULT_PBKDF2_ITERATIONS;
   const salt = generateSalt();
@@ -212,6 +224,13 @@ export async function unlockOffline(pin: string, userId?: string): Promise<Unloc
 
   if (!credential) {
     return { ok: false, reason: "no_credential", message: "No offline access is set up on this device." };
+  }
+
+  // Offline eligibility re-check (defence in depth; the picker already filters). A role
+  // that is no longer offline-eligible (e.g. a role change recorded on the credential)
+  // is refused here through the same matrix capability. Fail-closed.
+  if (!isOfflinePinEligible(credential.role)) {
+    return { ok: false, reason: "ineligible", message: OFFLINE_INELIGIBLE_MSG };
   }
 
   // Locked until online re-authentication (Req 5.5).
@@ -425,6 +444,10 @@ export async function getOfflineUsers(): Promise<OfflineUserProfile[]> {
   const profiles = await db.offlineUsers.toArray();
   const usable: OfflineUserProfile[] = [];
   for (const p of profiles) {
+    // Fail-closed: only list credential-backed profiles whose role is offline-eligible
+    // under the shared matrix capability, so an online-only role (e.g. Secretary) never
+    // appears in the account picker even if a stale profile/credential exists.
+    if (!isOfflinePinEligible(p.role)) continue;
     const cred = await db.credentials.get(p.userId);
     if (cred) usable.push(p);
   }

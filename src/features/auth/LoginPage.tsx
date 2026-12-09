@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { db, type OfflineUserProfile } from "@/db/schema";
-import { getDashboardRoute } from "@/lib/permissions";
+import { getDashboardRoute, isOfflinePinEligible } from "@/lib/permissions";
 import {
   activateOffline,
   unlockOffline,
@@ -53,21 +53,34 @@ export function LoginPage() {
   }, [online]);
 
   async function handleAuthenticated(ctx: AuthenticatedContext) {
-    // Populate offline reference caches while we have an active online session.
-    autoRefreshReferenceCache();
-    // Persist a fresh non-secret offline profile (whether or not a PIN is set now),
-    // so the AccountPicker can list this user. Non-fatal.
-    try {
-      await persistOfflineUserProfile({
-        userId: ctx.userId,
-        email: ctx.email,
-        role: ctx.role,
-        congregationId: ctx.congregationId,
-        hierarchyId: ctx.hierarchyId,
-        scopeLevel: ctx.scopeLevel,
-      });
-    } catch {
-      // Non-blocking: login proceeds even if the profile cache write fails.
+    // Offline eligibility (matrix-routed, single source of truth). Online-only roles
+    // (Super Admin grant, HO, Apostle, Overseer, Secretary) get NO offline PIN setup,
+    // NO offline profile for the picker, and NO offline reference/financial caching.
+    const eligible = isOfflinePinEligible(ctx.role);
+
+    if (eligible) {
+      // Populate offline reference caches while we have an active online session.
+      autoRefreshReferenceCache();
+      // Persist a fresh non-secret offline profile (whether or not a PIN is set now),
+      // so the AccountPicker can list this user. Non-fatal.
+      try {
+        await persistOfflineUserProfile({
+          userId: ctx.userId,
+          email: ctx.email,
+          role: ctx.role,
+          congregationId: ctx.congregationId,
+          hierarchyId: ctx.hierarchyId,
+          scopeLevel: ctx.scopeLevel,
+        });
+      } catch {
+        // Non-blocking: login proceeds even if the profile cache write fails.
+      }
+    }
+
+    // Online-only roles proceed straight to their dashboard — never prompted for a PIN.
+    if (!eligible) {
+      navigate(getDashboardRoute(ctx.role));
+      return;
     }
     const existing = await db.credentials.get(ctx.userId);
     if (existing) {
