@@ -384,3 +384,55 @@ including shared-tenant isolation and the resolveAccess-unchanged-when-nothing-e
 4. admin-write CLI redeploy (above) to expose the four District Setup actions.
 Live Entra integration is PENDING; enforcement stays enforced=false per District until pilot acceptance +
 an agreed cutover date. See FEAT-005-entra-native-config.md for the full native checklist.
+
+---
+
+# FEAT-006 — Consistent grant-date window across every privileged path + release verification
+
+Project ref confirmed cwdyixafvylzgtpsfmwr (ACTIVE_HEALTHY, PG 17.11) read-only before any check.
+HARD MIGRATION GATE already satisfied in FEAT-001. **FEAT-006 applies NO new DB migration** — the
+active+start+expiry predicate was already baked into the applied FEAT-001/002 RPCs and the
+FEAT-003/DHO reference functions, so the only edits are the admin-write Edge Function HO lookup and
+the client `getUserAccess()`. All live checks were read-only SELECTs or a single RAISE-aborted DO
+block; nothing persisted; demo data intact.
+
+## No migration batch (no DDL)
+- `supabase/functions/admin-write/index.ts`: HO access query now requires
+  `status='active' AND start_date <= now AND (end_date is null OR end_date >= now)`
+  (was `status='active'` only). Open-ended grants (null end_date) preserved.
+- `src/lib/permissions.ts` `getUserAccess()`: same window (UI/convenience gate; RLS authoritative).
+- `src/lib/districtSsoGate.test.ts`: mock builder extended with `.lte`/`.or` for the new chain.
+- Commit `7721bd55` (code), docs commit to follow.
+
+## Live verification (read-only + RAISE-aborted; nothing persisted)
+1. Truth table over the 5 synthetic grant states: current=ALLOW, open_ended=ALLOW, future=DENY,
+   expired=DENY, revoked=DENY. PASS.
+2. `pg_get_functiondef` for the 3 live privileged RPCs (ho_create_congregation,
+   ho_update_congregation, set_overseership_sage): all contain `status='active'`,
+   `start_date <= now()`, and `end_date is null or <alias>.end_date >= now()`. PASS.
+   `cashbook_import_private.*` = none live (DHO migrations unapplied — FEAT-003 blocker;
+   predicate verified in source).
+3. RPC behaviour (RAISE-aborted DO block, demo HO `98e4791c…`, Overseership `…005`):
+   `1_current=ALLOW 2_open_ended=ALLOW 3_future=DENY 4_expired=DENY 5_revoked=DENY`.
+   Post-run: demo HO grant intact (active, end_date null); Overseership `…005` Sage columns all null.
+
+## Rollback
+No DDL to roll back. To revert the behaviour, `git revert 7721bd55` (restores the
+`status='active'`-only lookups). The Edge Function change only takes effect in the environment once
+admin-write is redeployed (CLI handoff — see below), so no live behaviour changed from this task.
+
+## get_advisors — final sweep (security + performance) — NO new ERRORs vs baseline
+FEAT-006 adds no DB objects, so advisors are identical to the post-FEAT-005 cumulative state:
+- Security: 0 ERRORs. Baseline INFO/WARNs only; authenticated-executable SECURITY DEFINER = 16 (the
+  3 intended self/boolean probes from prior phases); leaked-password WARN; search_path WARN on
+  get_week_number; anon-executable assign_officer_code WARN.
+- Performance: 0 ERRORs. unindexed_foreign_keys 7, auth_rls_initplan 18, unused_index 27,
+  multiple_permissive_policies 7 — all pre-existing / from prior phases.
+
+## BLOCKERS needing the user (reported; independent work continued)
+- **Deploy admin-write via the Supabase CLI** (`supabase functions deploy admin-write`) so the live
+  function enforces the new date window. It imports `../_shared/superadmin-auth.ts`; MCP cannot bundle
+  the cross-dir dependency. Zero live exposure until deployed (the RPCs already enforce the window).
+- admin-write HTTP round-trip + Vercel Preview click-through need the user's push and a minted JWT.
+- FEAT-003/004/005 blockers unchanged (DHO migrations/import-* unapplied; live MFA device + 2nd
+  operator + first-super seed; client Entra tenant details + native provider enable).

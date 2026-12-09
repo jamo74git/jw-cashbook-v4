@@ -1,0 +1,7 @@
+{
+  "task_id": "task-ho-superadmin-entra",
+  "task_description": "Build and verify HO setup completion (admin-write regression carry-forward + server-side Create/Reopen Congregation), Overseership Sage settings with a Sage-coded export, a Morriscom Super Admin tier with Super-Admin-only DHO bulk imports and read-only View-as-role, Super Admin TOTP MFA + independent approval/recovery, per-District Microsoft Entra sign-in scaffolding (enforcement gated off), and consistent grant-date enforcement, then end-to-end verification. Backend cwdyixafvylzgtpsfmwr; branch feat/treasurer-dashboard-v1; no push/merge/deploy-to-prod. Preserve the user's PHASE 0..6 order and name.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003", "FEAT-004", "FEAT-005", "FEAT-006"],
+  "blocked_reason": null
+}

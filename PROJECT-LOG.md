@@ -8,7 +8,26 @@
 
 ## CURRENT STATE  (as of 2026-12-09)
 
-> **FEAT-004 (ho-superadmin-entra) landed on `feat/treasurer-dashboard-v1`** — Super Admin MFA
+> **ho-superadmin-entra task COMPLETE (FEAT-001…006) on `feat/treasurer-dashboard-v1`.**
+> FEAT-005 (per-District Entra "District Setup" scaffolding) landed: migration
+> `20261209150000_district_sso_scaffolding` APPLIED (sso_connections + district_sso_connections,
+> both RLS super-admin-only; my_district_entra_gate() self-scoped probe; 4 service_role-only
+> management RPCs; enforced=false by default). FEAT-006 (grant-date window) landed: admin-write HO
+> lookup and `getUserAccess()` now require active AND start_date<=now AND (end_date is null OR
+> end_date>=now) — open-ended grants preserved; the privileged RPCs already carried this predicate
+> (verified live via pg_get_functiondef). NO new migration in FEAT-006. Live-verified (read-only +
+> RAISE-aborted, nothing persisted): current/open-ended ALLOW; future/expired/revoked DENY at both
+> the predicate and the live RPC. Advisors clean (0 ERRORs; no new findings — FEAT-006 adds no DB
+> objects). Local suite: typecheck 0, lint baseline, build ok, test 293 pass / 2 pre-existing
+> unrelated banking local-vs-UTC fails. **Open user/CLI actions:** push for Preview UAT; deploy
+> admin-write via the Supabase CLI (imports _shared; not redeployed via MCP) so the live function
+> carries the FEAT-002/003/004/005 actions + the FEAT-006 window + AAL2 gate; first Super Admin seed
+> + real MFA device + 2nd approver; client Entra tenant details + native provider enable (SSO stays
+> enforced=false per District until pilot acceptance + cutover); DHO migrations/import-* still BLOCKED
+> on a disposable-stack RLS regression. See `.agents/tasks/ho-superadmin-entra/FINAL-REPORT.md`,
+> `phase6-e2e.md`, `migration-batches.md`.
+>
+> **FEAT-004 (prior):** Super Admin MFA
 > (server AAL2) + independent approval + factor recovery. LIVE on `cwdyixafvylzgtpsfmwr`:
 > migration `super_admin_mfa_approval` applied (super_admins lifecycle pending|active|suspended|
 > revoked; super_admin_approvals ledger with DB CHECK approver<>operator + super-admin-only RLS;
@@ -77,6 +96,12 @@ through adminApi. Live-verified (in-scope create/reopen, out-of-scope 42501, no 
 - `20261209142000_super_admin_mfa_approval` (FEAT-004; super_admins lifecycle pending|active|
   suspended|revoked + super_admin_approvals ledger + 7 service_role-only workflow RPCs +
   my_super_admin_status() self-only probe)
+- `20261209150000_district_sso_scaffolding` (FEAT-005; sso_connections + district_sso_connections,
+  both RLS super-admin-only; my_district_entra_gate() self-scoped probe; 4 service_role-only
+  management RPCs; enforced=false default)
+- FEAT-006: NO new migration — the active+start+expiry grant-date predicate was already present in
+  the applied FEAT-001/002 RPCs + the FEAT-003/DHO reference functions (verified live). FEAT-006
+  only aligned admin-write's HO lookup + client getUserAccess() to the same window.
 - NOT YET APPLIED (authored/committed, blocked on disposable-stack RLS regression):
   `20261128200000_dho_imports`, `20261128201000_dho_import_reference_rls` (DHO patch),
   `20261209141000_dho_import_super_admin_reauth` (FEAT-003 super-admin re-authorisation)
@@ -154,6 +179,30 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-09 — ho-superadmin-entra FEAT-005 + FEAT-006 (District Entra scaffolding; grant-date window; task complete)
+- **FEAT-005** APPLIED migration `20261209150000_district_sso_scaffolding` (sso_connections +
+  district_sso_connections, RLS super-admin-only; my_district_entra_gate() self-scoped probe; 4
+  service_role-only management RPCs with District-node structural check; enforced=false default).
+  admin-write gained 4 super-admin-only District Setup actions (source + committed). 13 new unit
+  tests (shared-tenant isolation + resolveAccess-inert-when-nothing-enforced). SYNTH RAISE-aborted:
+  non-District 22023, non-super 42501, enforced defaults FALSE. Advisors: 0 ERRORs (one intended
+  my_district_entra_gate WARN; 3 INFO FKs on the new tables).
+- **FEAT-006** — consistent grant-date window across every privileged path. admin-write HO lookup +
+  `getUserAccess()` now require active AND start_date<=now AND (end_date is null OR end_date>=now);
+  open-ended grants preserved. NO new migration — the predicate was already live in the FEAT-001/002
+  RPCs + FEAT-003/DHO functions (confirmed via pg_get_functiondef). Live-verified read-only + RAISE-
+  aborted DO block (nothing persisted; demo data intact): current/open-ended ALLOW, future/expired/
+  revoked DENY at both the predicate and the live `set_overseership_sage` RPC. Advisors final sweep:
+  0 ERRORs, no new findings. Local suite: typecheck 0, lint baseline (1 pre-existing error + 6
+  warnings), build ok, test 293 pass / 2 pre-existing unrelated banking local-vs-UTC fails.
+  Commit `7721bd55` (code). FINAL-REPORT.md + phase6-e2e.md written.
+- **Open user/CLI actions:** push for Preview UAT; **deploy admin-write via the Supabase CLI**
+  (imports _shared — not redeployed via MCP) to make the live function enforce the new window and
+  expose the FEAT-002/003/004/005 actions; seed the first Super Admin + real MFA device + 2nd
+  approver; provide client Entra tenant details + enable the native provider (SSO stays enforced=false
+  per District until pilot acceptance + cutover); DHO migrations/import-* remain BLOCKED on a
+  disposable-stack RLS regression. Live-release/full functional retest remains with the user.
 
 ### 2026-12-09 — ho-superadmin-entra FEAT-004 (Super Admin MFA/AAL2 + independent approval + recovery)
 - Migration `20261209142000_super_admin_mfa_approval` APPLIED live: super_admins lifecycle widened
