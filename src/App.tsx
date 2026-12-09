@@ -197,7 +197,8 @@ export function App() {
             <Route path="/treasurer" element={<TreasurerDashboard />} />
             {/* Officer Faithfulness detail (Chairperson/Elder; matrix-gated in-page). */}
             <Route path="/dashboard/officer-faithfulness" element={<OfficerFaithfulnessPage />} />
-            {/* Auditor portal (online-only; in-page audit.view_queue gate). */}
+            {/* Auditor portal (in-page audit.view_queue gate). Online: live queue.
+                Offline: the Phase 2 shared-device handoff review (OfflineAuditReview). */}
             <Route path="/audit" element={<AuditDashboard />} />
             <Route path="/audit/:periodId" element={<AuditReviewPage />} />
             {/* Elder portal (online-only; in-page month.submit_to_overseer gate). */}

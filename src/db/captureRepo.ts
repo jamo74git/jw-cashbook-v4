@@ -19,6 +19,7 @@ import { computeRequiredManifest } from "@/lib/completeCapture";
 import { getOrCreateDeviceId } from "@/lib/deviceId";
 import { getCurrentOacWeek, isFutureOacService } from "@/lib/oacWeeks";
 import { isFutureDate, localTodayISO } from "@/lib/captureTotals";
+import { hasPermission } from "@/lib/permissions";
 
 export type TabKey = "Members" | "Officers" | "Burial" | "Expenses" | "Banking";
 
@@ -627,6 +628,86 @@ export async function getSameWeekAmBankingInfo(
   );
   const hasSlip = !!am.depositObjectKey || !!am.coveredByDepositPeriodLocalId;
   return { exists: true, hasCash, hasSlip };
+}
+
+// ─── Phase 2: shared-device offline audit handoff (LOCAL only; no upload) ────
+// Both users sign in online once and set their own PINs; the Treasurer captures +
+// submits into Dexie; the Auditor unlocks THEIR OWN profile and reviews/approves the
+// EXACT local submission offline. These helpers keep each person's work under their
+// own identity and never upload, discard, or reattribute the other's queue — the
+// server finalises and verifies each action's origin/authority on reconnect (Phase 3).
+
+/** A locally-submitted period is one the Treasurer handed off: status === "Submitted". */
+export function isLocallySubmittedForAudit(p: Pick<LocalPeriod, "status">): boolean {
+  return p.status === "Submitted";
+}
+
+/** Local status label for an audited-but-unsynced period; null when not yet decided. */
+export function offlineAuditStatusLabel(p: Pick<LocalPeriod, "offlineAuditDecision">): string | null {
+  return p.offlineAuditDecision === "approved" ? "Approval pending sync" : null;
+}
+
+/**
+ * The offline audit queue for an Auditor: periods captured + submitted on THIS device
+ * that fall within the auditor's authorised congregation scope. Audit sees ONLY
+ * submitted periods (and, via getLineItems, their proofs) — never arbitrary local data.
+ * Fail-closed: an empty/absent scope yields an empty queue. Newest submission first.
+ */
+export async function getLocalAuditQueue(congregationIds: string[]): Promise<LocalPeriod[]> {
+  if (!congregationIds || congregationIds.length === 0) return [];
+  const scope = new Set(congregationIds);
+  const rows = await db.periods.toArray();
+  return rows
+    .filter((p) => isLocallySubmittedForAudit(p) && scope.has(p.congregationId))
+    .sort((a, b) => ((a.submittedAt ?? a.createdAt) < (b.submittedAt ?? b.createdAt) ? 1 : -1));
+}
+
+export type OfflineAuditResult =
+  | { ok: true; period: LocalPeriod }
+  | { ok: false; reason: "not_found" | "out_of_scope" | "not_submitted" | "self_review" | "ineligible_role" };
+
+/**
+ * Record an Auditor's OFFLINE approval of a locally-submitted period, under the AUDITOR's
+ * identity ("Approval pending sync"). Fail-closed and strictly local:
+ *   - the actor's role must hold audit.approve (routed through the matrix, not a role string);
+ *   - the period must exist, sit within the auditor's congregation scope, and be Submitted;
+ *   - the submitter cannot self-approve (independence; the Treasurer captured the period);
+ *   - capturedByUserId and the sync queue (localStatus/syncAttempts) are left UNTOUCHED, so
+ *     the Treasurer's queued capture + proofs are neither reattributed, uploaded, nor discarded.
+ * The period stays locally "Submitted"; the server finalises AuditApproved on reconnect after
+ * verifying the original actors + their current permissions (Phase 3 — not built here).
+ */
+export async function recordOfflineAuditApproval(input: {
+  periodLocalId: string;
+  auditorUserId: string;
+  auditorRole: Role;
+  congregationIds: string[];
+  comment?: string | null;
+}): Promise<OfflineAuditResult> {
+  if (!hasPermission(input.auditorRole, "audit.approve")) {
+    return { ok: false, reason: "ineligible_role" };
+  }
+  const p = await db.periods.get(input.periodLocalId);
+  if (!p) return { ok: false, reason: "not_found" };
+  const scope = new Set(input.congregationIds ?? []);
+  if (!scope.has(p.congregationId)) return { ok: false, reason: "out_of_scope" };
+  if (!isLocallySubmittedForAudit(p)) return { ok: false, reason: "not_submitted" };
+  // Independence: whoever captured the period may not audit-approve their own submission.
+  if (p.capturedByUserId === input.auditorUserId) return { ok: false, reason: "self_review" };
+
+  const ts = now();
+  // Write ONLY the offline-audit marker fields. capturedByUserId, localStatus,
+  // syncAttempts and the captured line items/proofs are deliberately NOT touched.
+  await db.periods.update(input.periodLocalId, {
+    offlineAuditDecision: "approved",
+    offlineAuditByUserId: input.auditorUserId,
+    offlineAuditByRole: input.auditorRole,
+    offlineAuditAt: ts,
+    offlineAuditComment: input.comment ?? null,
+    updatedAt: ts,
+  });
+  const updated = await db.periods.get(input.periodLocalId);
+  return updated ? { ok: true, period: updated } : { ok: false, reason: "not_found" };
 }
 
 // ─── Override audit (Elder/Chairperson 'O' at submit, offline) ───────────────

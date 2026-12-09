@@ -254,6 +254,18 @@ export interface LocalPeriod {
   // Stable op-ledger id for the cashbook_submit_period RPC, reused across submit-RPC
   // retries so a lost ack never double-applies; a re-submission mints a fresh one.
   submitOpId?: string | null;
+  // ── Phase 2: shared-device offline audit handoff (LOCAL only; no upload) ─────
+  // The Auditor's offline decision on a locally-submitted period, recorded under the
+  // AUDITOR's identity. capturedByUserId (the Treasurer) is NEVER changed, the sync
+  // queue (localStatus/syncAttempts) is untouched, and the period stays locally
+  // "Submitted" — this is only the "Approval pending sync" marker. The server performs
+  // the real AuditApproved finalisation + origin/authority verification on reconnect
+  // (Phase 3), not here. Additive/optional + non-indexed, so no schema version bump.
+  offlineAuditDecision?: "approved" | null;
+  offlineAuditByUserId?: string | null;
+  offlineAuditByRole?: Role | null;
+  offlineAuditAt?: string | null;
+  offlineAuditComment?: string | null;
 }
 
 // ─── Local line item (mirrors cashbook_line_item + offline proof) ────────────

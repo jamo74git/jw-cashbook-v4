@@ -9,11 +9,10 @@ import { useNavigate } from "react-router-dom";
 import { createClient } from "@/lib/supabase/client";
 import { getUserAccess, hasPermission } from "@/lib/permissions";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
+import { OfflineAuditReview } from "@/audit/OfflineAuditReview";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { Role, UserHierarchyAccess } from "@/lib/types";
-
-const OFFLINE_MSG = "Offline Unavailable — Please connect to a stable network to audit submissions.";
 
 interface Period {
   id: string;
@@ -118,7 +117,10 @@ export function AuditDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!online) return <p className="p-6 text-sm text-amber-700">{OFFLINE_MSG}</p>;
+  // Offline: the online audit queue is unavailable, but an Auditor unlocked under their
+  // own offline profile can review + approve the Treasurer's locally-captured submissions
+  // on this shared device (Phase 2 handoff). All gating stays inside OfflineAuditReview.
+  if (!online) return <OfflineAuditReview />;
   if (loading) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
   if (!role || !hasPermission(role, "audit.view_queue")) {
     return <p className="p-6 text-sm text-destructive">Access denied. Auditor role required.</p>;
