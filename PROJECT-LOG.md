@@ -8,6 +8,21 @@
 
 ## CURRENT STATE  (as of 2026-12-10)
 
+> **offline-pin-relay phase12-review FIX ITERATION (verdict was CHANGES_REQUESTED).** All 4
+> findings fixed on `feat/treasurer-dashboard-v1`, commit `a1c653d6`, no backend change:
+> (1+2, HIGH) AppHeader's offline-PIN menu (Enable/Change/Remove) is now gated by
+> `isOfflinePinEligible(identity.role)` — online-only roles (HO/Apostle/Overseer/Secretary)
+> no longer see offline-PIN setup, which also removes the ineligible-role path through
+> `activateOffline` that force-signed-out the live Supabase session; (3, MED) a deterministic
+> line-item content fingerprint is frozen at submit (`submittedContentHash` on `LocalPeriod`,
+> set in `submitPeriod` + `confirmR0NoTithing`, financial content only — proof-upload fields
+> excluded), and `recordOfflineAuditApproval` fails closed with reason `content_changed` if the
+> local content drifted after handoff, so the Auditor approves the EXACT submitted version
+> (also the client-side anchor for Phase 3 server verification); (4, LOW) documented the
+> single-cached-congregation offline audit scope limit in `OfflineAuditReview`. Verified:
+> tsc 0; vitest 321 pass (+3 content-anchor tests); eslint baseline (1 pre-existing error + 6
+> warnings); vite build ok. NO push, NO deploy. Loop ends when `phase12-review.json` = APPROVED.
+>
 > **offline-pin-relay Phases 1 + 1b + 2 IMPLEMENTED (client-only; NO backend change) on
 > `feat/treasurer-dashboard-v1`.** Commits: `7482aff2` (Phase 1b — Burial dates by local
 > device date via localTodayISO, not UTC, scoped to Burial, + deterministic SAST
@@ -170,9 +185,10 @@ launch decision (see Open items).
 - Shared test-user passwords are being ROTATED — do not rely on any password in old notes.
 
 **Local working-tree notes:** `src/audit/ProofLink.tsx` has a pre-existing whitespace-only
-uncommitted change — leave it untouched. Baselines: vitest 318 pass (offline-pin-relay added
-23: offlinePinEligibility 9, captureRepo.burialDate 4, offlineAuditHandoff 10); lint = 1
-pre-existing error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
+uncommitted change — leave it untouched. Baselines: vitest 321 pass (offline-pin-relay added
+23: offlinePinEligibility 9, captureRepo.burialDate 4, offlineAuditHandoff 10; + 3 review-fix
+content-anchor tests); lint = 1 pre-existing error (`_params` unused in `captureRepo.ts`) + 6
+warnings; typecheck 0.
 
 **Specs authored, NOT built, migrations NOT applied (revised 2026-11-27; awaiting user decisions)**
 - `.kiro/specs/expense-payment-source` (revision 6) — exactly two expense sources (cash from collections, pre-paid by a
@@ -211,6 +227,23 @@ pre-existing error (`_params` unused in `captureRepo.ts`) + 6 warnings; typechec
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-10 — offline-pin-relay phase12-review fix iteration (findings 1–4)
+- `phase12-review.json` verdict was CHANGES_REQUESTED → fixed all 4 findings. One commit
+  `a1c653d6` on `feat/treasurer-dashboard-v1`; client-only, no backend/migration/deploy.
+- Finding 1+2 (HIGH): AppHeader offline-PIN menu now gated by `isOfflinePinEligible(identity.role)`
+  (same matrix question as sign-in/picker/unlock, steering #1). HO/Apostle/Overseer/Secretary no
+  longer see offline-PIN setup; removes the ineligible-role `activateOffline` path that dropped the
+  live Supabase session via signOut behind an error toast.
+- Finding 3 (MED): froze a deterministic content fingerprint at submit (`submittedContentHash`,
+  set in `submitPeriod` + `confirmR0NoTithing`; financial content only, proof-upload fields excluded).
+  `recordOfflineAuditApproval` re-checks it and fails closed (`content_changed`) on local drift, so
+  the Auditor approves the EXACT submitted version; also the client-side anchor for Phase 3. The
+  capture UI already locks a Submitted period (`isPeriodEditable` → Draft/Rejected only).
+- Finding 4 (LOW): documented the single-cached-congregation offline audit scope limit in
+  `OfflineAuditReview` (not full multi-scope; reconnect resolves the rest).
+- Checks (this commit): tsc 0; vitest 321 pass (+3 content-anchor tests); eslint baseline (1
+  pre-existing error + 6 warnings); vite build ok. Phase 3 still NOT built. Loop ends at APPROVED.
 
 ### 2026-12-10 — offline-pin-relay Phases 1 + 1b + 2 (client-only; no backend change)
 - No `phase12-review.json` present yet → implemented the approved tasks (loop ends at
