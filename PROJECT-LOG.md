@@ -6,8 +6,24 @@
 
 ---
 
-## CURRENT STATE  (as of 2026-12-09)
+## CURRENT STATE  (as of 2026-12-10)
 
+> **offline-pin-relay Phases 1 + 1b + 2 IMPLEMENTED (client-only; NO backend change) on
+> `feat/treasurer-dashboard-v1`.** Commits: `7482aff2` (Phase 1b — Burial dates by local
+> device date via localTodayISO, not UTC, scoped to Burial, + deterministic SAST
+> midnight/month-end regression), `803bf22f` (Phase 1 — one `offline.pin_eligible` matrix
+> capability + `isOfflinePinEligible()`; sign-in, profile, picker, PIN unlock + offline
+> caching all route through it; Treasurer/Chairperson/Auditor eligible, Elder only with
+> capture authority, HO/Apostle/Overseer/Secretary online-only, Super Admin MFA untouched;
+> fail-closed activate/unlock/getOfflineUsers), `6e7d42b6` (Phase 2 — shared-device offline
+> audit handoff: getLocalAuditQueue + recordOfflineAuditApproval record the Auditor's
+> decision under the Auditor's identity as "Approval pending sync" without touching the
+> Treasurer's capturedByUserId / sync queue / proofs; OfflineAuditReview UI on the audit
+> offline branch). Verified: tsc 0; vitest 318 pass (+23); eslint baseline (1 pre-existing
+> error + 6 warnings); vite build ok. NO push, NO deploy. **Phase 3 (reconnect sync relay +
+> server-side origin/authority verification) is NOT built — gated on separate user sign-off.**
+> The loop stops when `.agents/tasks/offline-pin-relay/phase12-review.json` = APPROVED.
+>
 > **REVIEW-FIX ITERATION (converge-review verdict CHANGES_REQUESTED).** Three findings fixed in
 > source, verified (typecheck 0, lint baseline, test 295/295, build ok), committed on
 > `feat/treasurer-dashboard-v1`: f8d4bfd5 (finding 1 — AAL2 enforced in-DB in `assert_scope` on the
@@ -154,8 +170,9 @@ launch decision (see Open items).
 - Shared test-user passwords are being ROTATED — do not rely on any password in old notes.
 
 **Local working-tree notes:** `src/audit/ProofLink.tsx` has a pre-existing whitespace-only
-uncommitted change — leave it untouched. Baselines: vitest 269 pass; lint = 1 pre-existing
-error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
+uncommitted change — leave it untouched. Baselines: vitest 318 pass (offline-pin-relay added
+23: offlinePinEligibility 9, captureRepo.burialDate 4, offlineAuditHandoff 10); lint = 1
+pre-existing error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 
 **Specs authored, NOT built, migrations NOT applied (revised 2026-11-27; awaiting user decisions)**
 - `.kiro/specs/expense-payment-source` (revision 6) — exactly two expense sources (cash from collections, pre-paid by a
@@ -194,6 +211,33 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-10 — offline-pin-relay Phases 1 + 1b + 2 (client-only; no backend change)
+- No `phase12-review.json` present yet → implemented the approved tasks (loop ends at
+  verdict APPROVED). All on `feat/treasurer-dashboard-v1`; no push, no deploy, no migration.
+- **Phase 1b** (`7482aff2`): Burial capture date now uses `localTodayISO()` (device-local)
+  instead of the UTC `TODAY()`, matching the future-date guard; prevents a wrong calendar
+  day in the local-midnight..UTC-midnight window. Deterministic, TZ-independent SAST (UTC+2)
+  regression tests (local midnight + month-end) + an addLineItem Burial assertion. Burial-only.
+- **Phase 1** (`803bf22f`): one matrix row `offline.pin_eligible` + `isOfflinePinEligible()`.
+  Code encodes the rule: "V" = Treasurer/Chairperson/Auditor; "O" = Elder gated on
+  capture.create (matrix-routed, no role strings); "-" = HO/Apostle/Overseer/Secretary online
+  -only. Sign-in, the account picker, PIN unlock and offline reference/financial caching all
+  consult it; fail-closed (activateOffline refuses + signs out, unlockOffline re-checks,
+  getOfflineUsers filters). Secretary excluded from setup/picker/caching. Super Admin MFA
+  (AAL2) untouched. Tests: per-role eligibility, Elder-with/Auditor-without capture, mixed-
+  role/multi-assignment picker, Secretary excluded.
+- **Phase 2** (`6e7d42b6`): shared-device offline audit handoff (LOCAL only, no upload).
+  Additive `LocalPeriod.offlineAudit*` fields (no schema version bump). `getLocalAuditQueue`
+  (submitted-only, in-scope, fail-closed) + `recordOfflineAuditApproval` (decision under the
+  AUDITOR's identity; leaves capturedByUserId + localStatus/syncAttempts + line items/proofs
+  untouched; guards: audit.approve role, in-scope, Submitted, no self-review). `OfflineAuditReview`
+  UI on the AuditDashboard offline branch; proofs rendered from local blobs. Tests (10) cover
+  Treasurer→Auditor switch preserving both queues + identities, mixed roles, multi-congregation,
+  and every fail-closed guard.
+- **Phase 3 NOT built** (reconnect relay + server-side origin/authority verification) — gated
+  on separate user sign-off per the brief.
+- Checks: tsc 0; vitest 318 pass; eslint baseline (1 pre-existing error + 6 warnings); vite build ok.
 
 ### 2026-12-09 — ho-superadmin-entra converge-review fix iteration (findings 1–3)
 - Verdict CHANGES_REQUESTED → fixed all 3 findings. Commits f8d4bfd5 (finding 1) + f6b2dd6e (findings 2,3).
