@@ -67,8 +67,11 @@ export function OfflineAuditReview() {
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Offline scope = the auditor's cached congregation (fail-closed when absent). Multiple
-  // assignments offline are limited to the cached congregation; reconnect resolves the rest.
+  // Offline scope = the auditor's single cached congregation (fail-closed when absent).
+  // KNOWN LIMITATION (by design for Phase 2): a multi-assignment Auditor only sees
+  // submissions for the ONE congregation on the active offline profile — this is not full
+  // multi-scope support. Reviewing another assignment offline needs that profile unlocked;
+  // reconnect (online) resolves the full set. Fail-closed and acceptable for this phase.
   const scope = identity?.congregationId ? [identity.congregationId] : [];
 
   const refreshQueue = useCallback(async () => {
@@ -113,7 +116,9 @@ export function OfflineAuditReview() {
             ? "This period is outside your authorised congregation."
             : res.reason === "ineligible_role"
               ? "Your role cannot record an audit approval."
-              : "This period is not available for approval.",
+              : res.reason === "content_changed"
+                ? "This submission changed after it was handed off. Ask the Treasurer to re-submit before approval."
+                : "This period is not available for approval.",
       );
       return;
     }

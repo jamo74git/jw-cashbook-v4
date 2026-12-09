@@ -33,6 +33,39 @@ function naturalKeyOf(congregationId: string, weekKey: string, service: "AM" | "
   return `${congregationId}|${weekKey}|${service}`;
 }
 
+// Deterministic fingerprint of a period's line-item CONTENT, frozen at submit and
+// re-checked when an Auditor records an offline approval (recordOfflineAuditApproval).
+// It covers only the financial content an auditor signs off — section, item type,
+// officer, amount, count, receipt/manual reference, transaction date — and deliberately
+// EXCLUDES proof-upload fields (proofBlob / proof_status / proof_reference / sync status),
+// which may legitimately change after submit as declared-outstanding proofs finish
+// uploading. Non-cryptographic (FNV-1a): a local change-detection anchor, not a security
+// control; the server performs the authoritative origin/authority verification on
+// reconnect (Phase 3).
+export function contentFingerprint(items: LocalLineItem[]): string {
+  const canonical = items
+    .map((i) => ({
+      id: i.localId,
+      s: i.section,
+      o: i.is_officer,
+      t: i.item_type,
+      of: i.officer_id ?? null,
+      a: i.amount,
+      c: i.item_count ?? null,
+      r: i.receipt_number ?? null,
+      m: i.manual_reference ?? null,
+      d: i.transaction_date ?? null,
+    }))
+    .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  const json = JSON.stringify(canonical);
+  let h = 0x811c9dc5; // FNV-1a 32-bit offset basis.
+  for (let k = 0; k < json.length; k++) {
+    h ^= json.charCodeAt(k);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `fnv1a:${(h >>> 0).toString(16).padStart(8, "0")}:${canonical.length}`;
+}
+
 // ─── Periods (provisional, keyed by natural key) ─────────────────────────────
 export interface NewPeriodInput {
   congregationId: string;
@@ -179,6 +212,8 @@ export async function submitPeriod(
     signOffIsException: comments?.signOff?.isException ?? null,
     signOffReason: comments?.signOff?.reason ?? null,
     requiredManifest: manifest,
+    // Freeze the content anchor for the exact submitted version (offline audit review).
+    submittedContentHash: contentFingerprint(items),
     // Stable op-ledger id for the submit RPC; a fresh id per submitted revision.
     submitOpId: uuid(),
     updatedAt: ts,
@@ -229,6 +264,8 @@ export async function confirmR0NoTithing(input: {
     signOffIsException: input.actingAsRole != null,
     signOffReason: input.actingAsRole != null ? "No-tithing confirmation (acting as Treasurer)" : null,
     requiredManifest: manifest,
+    // R0 has no line items: anchor the empty, balanced submission all the same.
+    submittedContentHash: contentFingerprint([]),
     // Stable op-ledger id for the submit RPC; a fresh id per submitted revision.
     submitOpId: uuid(),
     localStatus: "pending",
@@ -664,7 +701,16 @@ export async function getLocalAuditQueue(congregationIds: string[]): Promise<Loc
 
 export type OfflineAuditResult =
   | { ok: true; period: LocalPeriod }
-  | { ok: false; reason: "not_found" | "out_of_scope" | "not_submitted" | "self_review" | "ineligible_role" };
+  | {
+      ok: false;
+      reason:
+        | "not_found"
+        | "out_of_scope"
+        | "not_submitted"
+        | "self_review"
+        | "ineligible_role"
+        | "content_changed";
+    };
 
 /**
  * Record an Auditor's OFFLINE approval of a locally-submitted period, under the AUDITOR's
@@ -672,6 +718,8 @@ export type OfflineAuditResult =
  *   - the actor's role must hold audit.approve (routed through the matrix, not a role string);
  *   - the period must exist, sit within the auditor's congregation scope, and be Submitted;
  *   - the submitter cannot self-approve (independence; the Treasurer captured the period);
+ *   - the current content must still match the fingerprint frozen at submit, so the
+ *     Auditor approves the EXACT submitted version (fail-closed on any local drift);
  *   - capturedByUserId and the sync queue (localStatus/syncAttempts) are left UNTOUCHED, so
  *     the Treasurer's queued capture + proofs are neither reattributed, uploaded, nor discarded.
  * The period stays locally "Submitted"; the server finalises AuditApproved on reconnect after
@@ -694,6 +742,17 @@ export async function recordOfflineAuditApproval(input: {
   if (!isLocallySubmittedForAudit(p)) return { ok: false, reason: "not_submitted" };
   // Independence: whoever captured the period may not audit-approve their own submission.
   if (p.capturedByUserId === input.auditorUserId) return { ok: false, reason: "self_review" };
+  // Content anchor: the Auditor must approve the EXACT version frozen at submit. If the
+  // local content drifted after submit (defence in depth — the capture UI already locks a
+  // Submitted period), fail closed. The frozen hash is also the client-side anchor the
+  // server re-checks on reconnect (Phase 3). Periods submitted before this field existed
+  // carry no anchor and are not retro-blocked.
+  if (p.submittedContentHash) {
+    const current = await getLineItems(input.periodLocalId);
+    if (contentFingerprint(current) !== p.submittedContentHash) {
+      return { ok: false, reason: "content_changed" };
+    }
+  }
 
   const ts = now();
   // Write ONLY the offline-audit marker fields. capturedByUserId, localStatus,

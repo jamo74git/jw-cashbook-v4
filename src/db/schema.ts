@@ -266,6 +266,13 @@ export interface LocalPeriod {
   offlineAuditByRole?: Role | null;
   offlineAuditAt?: string | null;
   offlineAuditComment?: string | null;
+  // Deterministic fingerprint of the line-item CONTENT frozen at submit. The offline
+  // Auditor must approve the EXACT submitted version, so recordOfflineAuditApproval
+  // re-checks the current content against this and fails closed on any drift (defence
+  // in depth: the capture UI already locks a Submitted period). It is also the
+  // client-side anchor the server re-verifies on reconnect (Phase 3). Non-cryptographic
+  // (change-detection only). Additive/optional + non-indexed, so no schema version bump.
+  submittedContentHash?: string | null;
 }
 
 // ─── Local line item (mirrors cashbook_line_item + offline proof) ────────────

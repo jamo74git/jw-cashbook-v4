@@ -175,6 +175,37 @@ describe("recordOfflineAuditApproval — fail-closed guards", () => {
   });
 });
 
+describe("content anchor — Auditor approves the EXACT submitted version", () => {
+  it("freezes submittedContentHash at submit and approves when content is unchanged", async () => {
+    const submitted = await captureAndSubmit({ userId: TREASURER, congregationId: CONG_A, weekKey: "2020-01-W1", week: 1 });
+    expect(submitted.submittedContentHash).toBeTruthy();
+    // A proof finishing its upload after submit must NOT be treated as content drift.
+    const items = await db.lineItems.where("periodLocalId").equals(submitted.localId).toArray();
+    await db.lineItems.update(items[0].localId, { proof_status: "Uploaded", serverId: "srv-1", localStatus: "synced" });
+    const res = await recordOfflineAuditApproval({ periodLocalId: submitted.localId, auditorUserId: AUDITOR, auditorRole: "Auditor", congregationIds: [CONG_A] });
+    expect(res.ok).toBe(true);
+  });
+
+  it("fails closed when the line-item content drifts after submit (amount changed)", async () => {
+    const submitted = await captureAndSubmit({ userId: TREASURER, congregationId: CONG_A, weekKey: "2020-01-W1", week: 1 });
+    const items = await db.lineItems.where("periodLocalId").equals(submitted.localId).toArray();
+    await db.lineItems.update(items[0].localId, { amount: 999 });
+    const res = await recordOfflineAuditApproval({ periodLocalId: submitted.localId, auditorUserId: AUDITOR, auditorRole: "Auditor", congregationIds: [CONG_A] });
+    expect(res).toEqual({ ok: false, reason: "content_changed" });
+    // No decision recorded; the Treasurer's capture is untouched.
+    const after = (await db.periods.get(submitted.localId))!;
+    expect(after.offlineAuditDecision ?? null).toBeNull();
+    expect(after.capturedByUserId).toBe(TREASURER);
+  });
+
+  it("fails closed when a new line item is added after submit", async () => {
+    const submitted = await captureAndSubmit({ userId: TREASURER, congregationId: CONG_A, weekKey: "2020-01-W1", week: 1 });
+    await addLineItem(submitted.localId, "Members", { officer_id: "o2", type: "Cash", amount: 50 });
+    const res = await recordOfflineAuditApproval({ periodLocalId: submitted.localId, auditorUserId: AUDITOR, auditorRole: "Auditor", congregationIds: [CONG_A] });
+    expect(res).toEqual({ ok: false, reason: "content_changed" });
+  });
+});
+
 describe("mixed roles / multiple congregation assignments", () => {
   it("an auditor assigned to several congregations sees submissions across exactly those scopes", async () => {
     const a = await captureAndSubmit({ userId: TREASURER, congregationId: CONG_A, weekKey: "2020-01-W1", week: 1 });

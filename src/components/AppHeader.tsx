@@ -7,6 +7,7 @@ import { getCurrentIdentity, type CurrentIdentity } from "@/lib/identity";
 import { resolveHierarchyChain, type ChainSegment } from "@/lib/hierarchyChain";
 import { setOfflinePinDismissed } from "@/lib/deviceId";
 import { ROLE_GUIDE_OPEN_EVENT } from "@/lib/roleGuidePrefs";
+import { isOfflinePinEligible } from "@/lib/permissions";
 import {
   signOut as clearOfflineSession,
   hasPin,
@@ -120,6 +121,13 @@ export function AppHeader() {
   // (Overseer / Apostle / District).
   const breadcrumb = chain.map((s) => s.name).join(" | ");
   const scopeCount = identity?.scopeCount ?? 0;
+  // Offline PIN eligibility for the current role context, matrix-routed (steering #1).
+  // This is the SAME question sign-in, the account picker and PIN unlock ask, so the
+  // profile-settings offline-PIN menu is only offered to eligible roles. Online-only
+  // roles (HO, Apostle, Overseer, Secretary) never see offline-PIN setup here — which
+  // also keeps an ineligible role off the activateOffline path that would otherwise
+  // sign out the live Supabase session. Fail-closed when identity is absent.
+  const offlinePinEligible = identity ? isOfflinePinEligible(identity.role) : false;
   // Concise congregation identity: "Bosmont (No: 123) — Overseership: Beukes".
   // Pieces that don't resolve (number/overseership) are omitted gracefully.
   const congLine = identity?.congregationName
@@ -193,6 +201,7 @@ export function AppHeader() {
                   Help
                 </button>
                 {identity?.isOnline &&
+                  offlinePinEligible &&
                   (userHasPin ? (
                     <div className="border-t">
                       <p className="px-3 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">
