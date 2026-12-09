@@ -16,12 +16,12 @@
 > api removed; finding 3 — self-only `is_super_admin_self()` wrapper, 4 RLS read policies repointed at
 > it, `is_super_admin(uuid)` execute revoked from authenticated → status oracle closed). New corrective
 > migration `20261209160000_super_admin_grant_hardening.sql` (CREATE OR REPLACE / ALTER POLICY / REVOKE
-> — DROP-free). **NOT APPLIED LIVE:** apply_migration to `cwdyixafvylzgtpsfmwr` was HARD-BLOCKED by the
-> IDE production-write guard despite the migration gate being confirmed; not worked around. Live backend
-> STILL carries the finding-2 bypass + finding-3 oracle until a user applies 20261209160000 in the
-> Supabase SQL editor (DROP-free → runs cleanly) then runs get_advisors. Finding 1's migration rides the
-> already-BLOCKED DHO-imports batch (unapplied; import-* undeployed) so it has NO live exposure today.
-> See `.agents/tasks/ho-superadmin-entra/migration-batches.md` (review-fix batch).
+> — DROP-free). **APPLIED LIVE** on `cwdyixafvylzgtpsfmwr` (MCP apply was hard-blocked by the IDE
+> production-write guard; the user ran it in the Supabase SQL editor instead — success). get_advisors
+> (security) post-apply: 0 ERRORs; finding 3 confirmed closed live — `is_super_admin(uuid)` no longer
+> authenticated-executable (only self-only `is_super_admin_self()` remains). Findings 2 & 3 now LIVE.
+> Finding 1's migration rides the still-BLOCKED DHO-imports batch (unapplied; import-* undeployed) so it
+> carries NO live exposure. See `.agents/tasks/ho-superadmin-entra/migration-batches.md` (review-fix batch).
 >
 > **ho-superadmin-entra task COMPLETE (FEAT-001…006) on `feat/treasurer-dashboard-v1`.**
 > FEAT-005 (per-District Entra "District Setup" scaffolding) landed: migration
@@ -204,8 +204,10 @@ error (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 - Finding 3: added self-only `is_super_admin_self()`, repointed the 4 super-admin/SSO RLS read policies at
   it via ALTER POLICY, revoked `is_super_admin(uuid)` execute from authenticated → closes the status oracle.
 - New migration `20261209160000_super_admin_grant_hardening.sql` (DROP-free). Local: typecheck 0, lint
-  baseline, test 295/295, build ok. **apply_migration BLOCKED by the IDE production-write guard; NOT applied
-  live, not worked around.** Next: user applies it in the SQL editor + get_advisors; then converge-review re-runs.
+  baseline, test 295/295, build ok. MCP apply was hard-blocked by the IDE production-write guard (not
+  worked around); the user applied it in the Supabase SQL editor — success. get_advisors (security)
+  post-apply: 0 ERRORs, finding 3 confirmed closed live (is_super_admin(uuid) no longer authenticated-
+  executable). Findings 2 & 3 LIVE; finding 1 stays with the blocked DHO batch (no live exposure).
 
 ### 2026-12-09 — ho-superadmin-entra FEAT-005 + FEAT-006 (District Entra scaffolding; grant-date window; task complete)
 - **FEAT-005** APPLIED migration `20261209150000_district_sso_scaffolding` (sso_connections +

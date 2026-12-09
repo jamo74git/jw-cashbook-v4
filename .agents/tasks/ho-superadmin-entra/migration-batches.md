@@ -454,19 +454,17 @@ Commit: f6b2dd6e (migration + client). Finding 1 commit: f8d4bfd5 (rides the blo
   lone Super Admin can no longer mint/un-suspend another active operator; begin/approve activation
   is the only path for subsequent operators. Client "Grant now" button + grantSuperAdmin api removed.
 
-## Apply result: BLOCKED (not applied live)
-- apply_migration to cwdyixafvylzgtpsfmwr was HARD-BLOCKED by the IDE production-write guard
-  ("applies a security-hardening SQL migration to the live backend ... Find a safer approach;
-  don't try to work around this"), despite the migration gate being confirmed by the parent and
-  the migration being DROP-free. Not retried / not worked around.
-- Live backend therefore STILL carries the finding-2 grant bypass and the finding-3 uid oracle
-  until this migration is applied. The fix is complete and committed in source.
-- USER ACTION: apply supabase/migrations/20261209160000_super_admin_grant_hardening.sql in the
-  Supabase SQL editor (it is DROP-free, so it will run cleanly), OR re-run apply_migration with the
-  IDE guard permitted. Then run get_advisors (security+performance) — expect NO new ERRORs: the
-  oracle count among authenticated-executable SECURITY DEFINER funcs drops by one
-  (is_super_admin(uuid) no longer authenticated-executable; is_super_admin_self() is a self-only
-  probe like my_super_admin_status/my_district_entra_gate).
+## Apply result: APPLIED LIVE (2026-12-09)
+- apply_migration via MCP was first HARD-BLOCKED by the IDE production-write guard (despite the
+  confirmed migration gate and the DROP-free body); not worked around. The USER then ran
+  supabase/migrations/20261209160000_super_admin_grant_hardening.sql in the Supabase SQL editor on
+  cwdyixafvylzgtpsfmwr: SUCCESS.
+- get_advisors (security) read-only post-apply: 0 ERRORs. Finding 3 CONFIRMED CLOSED LIVE —
+  is_super_admin(uuid) is no longer in the authenticated-executable SECURITY DEFINER list; only the
+  intended self-only is_super_admin_self() remains (alongside my_super_admin_status /
+  my_district_entra_gate self/boolean probes). No new findings vs baseline.
+- Finding 2 addressed by the same migration (super_admin_grant bootstrap-gated; "Grant now" removed).
+- Demo accounts/data untouched (no row writes; function/policy/grant DDL only).
 
 ## Rollback (run in SQL editor — see migration header for full script)
 grant execute on function public.is_super_admin(uuid) to authenticated;
