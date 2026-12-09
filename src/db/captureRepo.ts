@@ -18,7 +18,7 @@ import type { MonthStatus } from "@/lib/phaseTypes";
 import { computeRequiredManifest } from "@/lib/completeCapture";
 import { getOrCreateDeviceId } from "@/lib/deviceId";
 import { getCurrentOacWeek, isFutureOacService } from "@/lib/oacWeeks";
-import { isFutureDate } from "@/lib/captureTotals";
+import { isFutureDate, localTodayISO } from "@/lib/captureTotals";
 
 export type TabKey = "Members" | "Officers" | "Burial" | "Expenses" | "Banking";
 
@@ -358,7 +358,11 @@ export async function addLineItem(
     item_type = "Burial";
     // Governance: the Burial line is dated at the DATE OF CAPTURE (today). The authoritative
     // per-receipt dates live on the underlying manual burial receipts, not on this capture line.
-    transaction_date = TODAY(); // governance: forced today
+    // Use the LOCAL device date (localTodayISO) so it matches the future-date guard's
+    // local-date comparison. The previous UTC `TODAY()` diverged in the local-midnight..
+    // UTC-midnight window (e.g. just after midnight in UTC+2 / SAST the UTC date was still the
+    // previous day), which could stamp a burial with the wrong calendar day at month-end.
+    transaction_date = localTodayISO(); // governance: forced today (device-local)
   } else if (section === "Expenses") {
     item_type = "Expense";
     transaction_date = input.transaction_date ?? TODAY();
