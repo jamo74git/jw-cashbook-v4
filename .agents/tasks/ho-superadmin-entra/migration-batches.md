@@ -436,3 +436,46 @@ FEAT-006 adds no DB objects, so advisors are identical to the post-FEAT-005 cumu
 - admin-write HTTP round-trip + Vercel Preview click-through need the user's push and a minted JWT.
 - FEAT-003/004/005 blockers unchanged (DHO migrations/import-* unapplied; live MFA device + 2nd
   operator + first-super seed; client Entra tenant details + native provider enable).
+
+---
+# Review-fix batch — 20261209160000_super_admin_grant_hardening (converge-review findings 2 & 3)
+Corrective migration fixing the two authorisation findings in verdict.json (iteration 2).
+Commit: f6b2dd6e (migration + client). Finding 1 commit: f8d4bfd5 (rides the blocked DHO batch).
+
+## Statements (CREATE OR REPLACE / ALTER POLICY / REVOKE only — NO DROP/DELETE)
+- Finding 3: add public.is_super_admin_self() (self-only, SECURITY DEFINER, reads auth.uid());
+  grant execute to authenticated+service_role; ALTER POLICY the 4 RLS read policies
+  (super_admins_read_self_tier, super_admin_approvals_read_tier, sso_connections_read_super,
+  district_sso_read_super) to use is_super_admin_self(); revoke execute on is_super_admin(uuid)
+  from authenticated (closes the arbitrary-uid status oracle; service_role + SECURITY DEFINER
+  callers running as owner keep access).
+- Finding 2: CREATE OR REPLACE super_admin_grant with a bootstrap guard — raises
+  SUPER_ADMIN_USE_APPROVAL_WORKFLOW (42501) when any active super_admins row already exists, so a
+  lone Super Admin can no longer mint/un-suspend another active operator; begin/approve activation
+  is the only path for subsequent operators. Client "Grant now" button + grantSuperAdmin api removed.
+
+## Apply result: BLOCKED (not applied live)
+- apply_migration to cwdyixafvylzgtpsfmwr was HARD-BLOCKED by the IDE production-write guard
+  ("applies a security-hardening SQL migration to the live backend ... Find a safer approach;
+  don't try to work around this"), despite the migration gate being confirmed by the parent and
+  the migration being DROP-free. Not retried / not worked around.
+- Live backend therefore STILL carries the finding-2 grant bypass and the finding-3 uid oracle
+  until this migration is applied. The fix is complete and committed in source.
+- USER ACTION: apply supabase/migrations/20261209160000_super_admin_grant_hardening.sql in the
+  Supabase SQL editor (it is DROP-free, so it will run cleanly), OR re-run apply_migration with the
+  IDE guard permitted. Then run get_advisors (security+performance) — expect NO new ERRORs: the
+  oracle count among authenticated-executable SECURITY DEFINER funcs drops by one
+  (is_super_admin(uuid) no longer authenticated-executable; is_super_admin_self() is a self-only
+  probe like my_super_admin_status/my_district_entra_gate).
+
+## Rollback (run in SQL editor — see migration header for full script)
+grant execute on function public.is_super_admin(uuid) to authenticated;
+alter the 4 policies back to public.is_super_admin((select auth.uid()));
+drop function if exists public.is_super_admin_self();
+restore the prior unconditional super_admin_grant body from 20261209140000.
+
+## Finding 1 (AAL2 on dho_import_batch, 20261209141000) — stays BLOCKED, no live exposure
+assert_scope now also requires auth.jwt()->>'aal'='aal2'. That migration is part of the DHO-imports
+batch (20261128200000/201000 + 141000) that remains UNAPPLIED pending the disposable-stack RLS
+regression, and import-* Edge functions are NOT deployed, so there is no live path to dho_import_batch
+today — the finding-1 fix carries zero live exposure now and is kept blocked with that batch.
