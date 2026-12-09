@@ -15,9 +15,11 @@
 --     returns ALL districts for a super admin and NOTHING for anyone else.
 --   * cashbook_import_private.assert_scope() — the single structural chokepoint that
 --     dho_import_batch AND dho_users_import_step both call before doing any work — is
---     rewritten to (a) fail closed with 42501 unless p_actor is_super_admin, and
---     (b) still require the selected Apostleship's parent District to be in the
---     resolver's set (preserving apostleship-under-district).
+--     rewritten to (a) fail closed with 42501 unless p_actor is_super_admin, (b) fail
+--     closed with 42501 unless the caller's token is MFA-verified (auth.jwt()->>'aal'
+--     = 'aal2'), so the MFA control holds on the direct Data API path and not only in
+--     the Edge handlers, and (c) still require the selected Apostleship's parent
+--     District to be in the resolver's set (preserving apostleship-under-district).
 --   * public.dho_import_apostleships() (the selector) is rewritten the same way.
 -- Result: imports (and direct Data API calls to dho_import_batch, which is granted
 -- to authenticated) are denied to HO and every non-super caller; a super admin sees
@@ -57,6 +59,15 @@ begin
   -- Super-admin-only entry (also covers direct Data API callers of dho_import_batch).
   if not public.is_super_admin(p_actor) then
     raise exception 'IMPORT_SCOPE_FORBIDDEN' using errcode = '42501';
+  end if;
+  -- MFA (AAL2) is required for EVERY import, including a direct PostgREST/Data API call.
+  -- The Edge import handler already enforces aal2, so the legitimate caller's token
+  -- carries it and still passes here; a Super Admin on a password-only (aal1) session
+  -- calling dho_import_batch/dho_users_import_step directly is refused. Fail closed when
+  -- the aal claim is absent. assert_scope is the single chokepoint both callers reach,
+  -- so this covers validate AND commit for congregations, officers and users.
+  if coalesce(auth.jwt() ->> 'aal', '') <> 'aal2' then
+    raise exception 'IMPORT_MFA_REQUIRED' using errcode = '42501';
   end if;
   -- Preserve apostleship-under-district: the selected node must be an Apostleship
   -- whose parent District is in the (super-admin) import scope.
