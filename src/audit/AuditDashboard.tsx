@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getUserAccess, hasPermission } from "@/lib/permissions";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { OfflineAuditReview } from "@/audit/OfflineAuditReview";
+import { OfflineAuditRelayPanel } from "@/audit/OfflineAuditRelayPanel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { Role, UserHierarchyAccess } from "@/lib/types";
@@ -143,6 +144,10 @@ export function AuditDashboard() {
           </p>
         )}
       </div>
+
+      {access?.user_id && (
+        <OfflineAuditRelayPanel auditorUserId={access.user_id} congregationId={access.congregation_id ?? null} />
+      )}
 
       <Card className={pending.length > 0 ? "border-orange-300 bg-orange-50/30" : ""}>
         <CardHeader className="pb-2">

@@ -760,14 +760,66 @@ export async function recordOfflineAuditApproval(input: {
   const ts = now();
   // Write ONLY the offline-audit marker fields. capturedByUserId, localStatus,
   // syncAttempts and the captured line items/proofs are deliberately NOT touched.
+  // Phase 3: also freeze the DRAFT INTENT's binding — a stable op-ledger id (idempotent
+  // replay), the exact local revision reviewed, and the content hash of the version seen.
+  // The relay re-checks these before it ever calls cashbook_review_decision, and the op id
+  // is reused across retries so repeated sync can never double-apply. Preserve an existing
+  // op id if the intent was already recorded (idempotent re-record).
   await db.periods.update(input.periodLocalId, {
     offlineAuditDecision: "approved",
     offlineAuditByUserId: input.auditorUserId,
     offlineAuditByRole: input.auditorRole,
     offlineAuditAt: ts,
     offlineAuditComment: input.comment ?? null,
+    offlineAuditOpId: p.offlineAuditOpId ?? uuid(),
+    offlineAuditReviewedRevision: p.completeCaptureRevision ?? 1,
+    offlineAuditReviewedContentHash: p.submittedContentHash ?? null,
     updatedAt: ts,
   });
+  const updated = await db.periods.get(input.periodLocalId);
+  return updated ? { ok: true, period: updated } : { ok: false, reason: "not_found" };
+}
+
+export type OfflineAuditConfirmResult =
+  | { ok: true; period: LocalPeriod }
+  | {
+      ok: false;
+      reason: "not_found" | "not_decided" | "wrong_actor" | "not_submitted" | "content_changed";
+    };
+
+/**
+ * The Auditor's in-session CONFIRMATION (WYSIWYS at authorisation time). The offline
+ * decision is only a draft intent; before the relay may submit it to the server the
+ * Auditor must, in their OWN authenticated session, re-confirm the exact submitted version
+ * they are approving. This gate is what `dispatchAuditIntents` requires before it calls
+ * cashbook_review_decision, so the queue is preserved until the original actor confirms.
+ * Fail-closed:
+ *   - the decision must exist and belong to THIS auditor (no relay under another identity);
+ *   - the period must still be Submitted;
+ *   - the content must still match the version the Auditor reviewed (else it changed after
+ *     review — flagged, not silently confirmed).
+ */
+export async function confirmOfflineAuditForSync(input: {
+  periodLocalId: string;
+  auditorUserId: string;
+}): Promise<OfflineAuditConfirmResult> {
+  const p = await db.periods.get(input.periodLocalId);
+  if (!p) return { ok: false, reason: "not_found" };
+  if (p.offlineAuditDecision !== "approved" || !p.offlineAuditByUserId) {
+    return { ok: false, reason: "not_decided" };
+  }
+  if (p.offlineAuditByUserId !== input.auditorUserId) return { ok: false, reason: "wrong_actor" };
+  if (!isLocallySubmittedForAudit(p)) return { ok: false, reason: "not_submitted" };
+  if (p.offlineAuditReviewedContentHash) {
+    if (
+      (p.submittedContentHash ?? null) !== p.offlineAuditReviewedContentHash ||
+      (p.completeCaptureRevision ?? null) !== (p.offlineAuditReviewedRevision ?? null)
+    ) {
+      return { ok: false, reason: "content_changed" };
+    }
+  }
+  const ts = now();
+  await db.periods.update(input.periodLocalId, { offlineAuditConfirmedAt: ts, updatedAt: ts });
   const updated = await db.periods.get(input.periodLocalId);
   return updated ? { ok: true, period: updated } : { ok: false, reason: "not_found" };
 }

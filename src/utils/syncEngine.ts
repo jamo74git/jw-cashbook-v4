@@ -16,6 +16,7 @@ import { isFutureOacService } from "@/lib/oacWeeks";
 import { filterQueueForActor } from "@/utils/syncActor";
 import { operationDedupeKey } from "@/lib/opLedger";
 import { buildSubmitManifestPayload } from "@/lib/completeCapture";
+import { dispatchAuditIntents } from "@/utils/auditRelay";
 
 const BASE_BACKOFF_MS = 2_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
@@ -334,6 +335,15 @@ export async function syncPending(
     lastReferenceRefreshAt: meta?.lastReferenceRefreshAt ?? null,
     schemaVersion: 2,
   });
+
+  // Phase 3: in ONE actor-scoped sync run, after this actor's capture + proofs reconcile,
+  // finalise their OWN confirmed offline audit decisions via cashbook_review_decision
+  // (ordered: capture/proofs first, then the approval). Actor-isolated so a shared device
+  // never submits another user's decision under the wrong JWT. Only runs under an
+  // authenticated actor (never the manual, congregation-only sync path).
+  if (opts && typeof opts.actorUserId === "string" && opts.actorUserId !== "") {
+    await dispatchAuditIntents(supabase, opts.actorUserId, now);
+  }
   return report;
 }
 
@@ -431,6 +441,14 @@ async function reconcilePeriod(supabase: SB, period: LocalPeriod): Promise<Outco
     if (error || (submitAck as { status?: string } | null)?.status !== "Submitted") {
       throw new Error(error?.message ?? "period submission not acknowledged");
     }
+    // Phase 3: persist the server revision coordinates the submit RPC returns. The
+    // offline-audit relay binds its cashbook_review_decision call to THIS exact revision,
+    // so an approval can only finalise the version the server actually holds.
+    const submitRev = submitAck as { server_revision?: number; capture_generation?: number } | null;
+    await db.periods.update(period.localId, {
+      serverRevision: submitRev?.server_revision ?? period.serverRevision ?? null,
+      captureGeneration: submitRev?.capture_generation ?? period.captureGeneration ?? null,
+    });
 
     // Area 3: the acting-as audit insert must be acknowledged by its returned row before
     // we mark it flushed. NOTE (reported dependency): if the insert commits server-side but

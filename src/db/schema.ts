@@ -273,6 +273,26 @@ export interface LocalPeriod {
   // client-side anchor the server re-verifies on reconnect (Phase 3). Non-cryptographic
   // (change-detection only). Additive/optional + non-indexed, so no schema version bump.
   submittedContentHash?: string | null;
+  // ── Phase 3: server revision coordinates (learned from cashbook_submit_period) ───
+  // The submit RPC returns { server_revision, capture_generation }. They are persisted
+  // when the Treasurer's capture reaches the server so the offline-audit relay can bind
+  // its cashbook_review_decision call to the EXACT revision the server holds. Additive/
+  // optional + non-indexed, so no schema version bump.
+  serverRevision?: number | null;
+  captureGeneration?: number | null;
+  // ── Phase 3: offline audit RELAY binding + outcome (additive, optional, non-indexed) ─
+  // The offline audit decision (offlineAudit* above) is a DRAFT INTENT, never server
+  // evidence. It is finalised ONLY in the Auditor's own authenticated session via
+  // cashbook_review_decision, which re-derives the actor's authority from the JWT (a
+  // Dexie-stored PIN/user-id is never trusted as origin). These fields carry the intent's
+  // server-bound coordinates, the Auditor's in-session confirmation, and the relay outcome.
+  offlineAuditOpId?: string | null; // stable op-ledger id -> idempotent decision replay
+  offlineAuditReviewedRevision?: number | null; // local completeCaptureRevision reviewed
+  offlineAuditReviewedContentHash?: string | null; // submittedContentHash at decision time
+  offlineAuditConfirmedAt?: string | null; // the Auditor's in-session WYSIWYS confirmation
+  offlineAuditServerStatus?: "Submitted" | "AuditApproved" | null; // server outcome of the sign-off
+  offlineAuditFinalizedAt?: string | null; // when the server finalised AuditApproved
+  offlineAuditFlagReason?: string | null; // fail-closed flag (changed submission / failed verification)
 }
 
 // ─── Local line item (mirrors cashbook_line_item + offline proof) ────────────

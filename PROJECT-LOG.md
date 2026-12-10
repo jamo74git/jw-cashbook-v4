@@ -8,6 +8,28 @@
 
 ## CURRENT STATE  (as of 2026-12-10)
 
+> **offline-pin-relay PHASE 3 IMPLEMENTED (reconnect sync relay + server verification) on
+> `feat/treasurer-dashboard-v1`.** CLIENT-ONLY; NO backend migration, NO live write, NO push,
+> NO deploy. Phase 3 reuses the ALREADY-LIVE server chokepoint (`cashbook_submit_period`,
+> `cashbook_review_decision`, `cashbook_review_ready` + the GUC-guarded triggers) — verified
+> live via read-only `pg_get_functiondef` — so the HARD MIGRATION GATE was NOT triggered.
+> The offline Auditor decision is a DRAFT INTENT finalised ONLY in the Auditor's own
+> authenticated session: a new `src/utils/auditRelay.ts` (actor-isolated dispatch, state
+> machine, content-match guard, idempotent op-id, error→flag classification) replays the
+> confirmed decision into `cashbook_review_decision`; `syncEngine` persists the submit RPC's
+> `server_revision`/`capture_generation` and, at the end of an actor-scoped run, dispatches
+> that actor's confirmed intents (ordered: capture/proofs first, then approval). New
+> `confirmOfflineAuditForSync` is the in-session WYSIWYS confirmation; `OfflineAuditRelayPanel`
+> is the online surface with distinct states (saved-on-device / waiting-for-sync /
+> recorded-1-of-2 / approved-on-server / needs-attention). A changed submission → `content_changed`
+> flag (RPC never called); a server refusal → `rejected_stale`/`not_review_ready`/… flag; never
+> silently approved. Two-person rules UNCHANGED (a lone sign-off stays "1 of 2"). Additive Dexie
+> fields only (no schema-version bump). Verified: tsc 0; vitest 338 pass (+13 auditRelay); eslint
+> baseline (1 pre-existing error + 6 warnings); vite build ok. See
+> `.agents/tasks/offline-pin-relay/phase3-final-report.md` (quotes the live RPC bodies) +
+> `phase3-backend-log.md`. PENDING (connector can't mint JWTs): authenticated hosted run of the
+> full shared-device reconnect, both orders. Loop ends when `phase3-review.json` = APPROVED.
+>
 > **offline-pin-relay phase12-review FIX ITERATION #2 (verdict CHANGES_REQUESTED, findings 1-4).**
 > Fixed on `feat/treasurer-dashboard-v1`, commit `b21d8d0d`, client-only, no backend change.
 > Findings 1-2 fixed; LOW findings 3-4 accepted as-is per `USER-DECISION-finding1.md` (deferred to
@@ -200,7 +222,8 @@ launch decision (see Open items).
 - Shared test-user passwords are being ROTATED — do not rely on any password in old notes.
 
 **Local working-tree notes:** `src/audit/ProofLink.tsx` has a pre-existing whitespace-only
-uncommitted change — leave it untouched. Baselines: vitest 325 pass (phase12-review fix #2 added
+uncommitted change — leave it untouched. Baselines: vitest 338 pass (Phase 3 added 13 auditRelay
+tests on top of the 325 below) (phase12-review fix #2 added
 4: offlinePinEligibility pickOfflineEligibleAccess 2 + activateOffline per-assignment 2; the
 offlineAuditHandoff finding-1 test was extended, not added); lint = 1 pre-existing error
 (`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
@@ -242,6 +265,36 @@ offlineAuditHandoff finding-1 test was extended, not added); lint = 1 pre-existi
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-10 — offline-pin-relay PHASE 3 (reconnect sync relay + server verification; client-only)
+- No `phase3-review.json` present → implemented the approved Phase 3 task (loop ends at
+  verdict APPROVED). One commit on `feat/treasurer-dashboard-v1`; CLIENT-ONLY, no backend
+  migration, no live write, no push, no deploy.
+- Read-only live inspection of `cwdyixafvylzgtpsfmwr` (`pg_get_functiondef`, permitted):
+  confirmed `cashbook_submit_period` / `cashbook_review_decision` / `cashbook_review_ready`
+  are deployed. `review_decision` is byte-identical to migration 20261105120000; `review_ready`
+  is the newer proof-mandatory + banked-cash-slip version; submit returns server_revision +
+  capture_generation. Reused exactly → HARD MIGRATION GATE not triggered.
+- Build: `src/utils/auditRelay.ts` (actor-isolated dispatch mirroring syncActor; intent state
+  machine; content-match guard; stable op-id idempotency; error→flag classification; ordered —
+  capture/proofs first, then approval). `captureRepo`: `recordOfflineAuditApproval` freezes the
+  intent op-id/reviewed-revision/content-hash; new `confirmOfflineAuditForSync` (in-session
+  WYSIWYS confirmation, fail-closed). `syncEngine`: persists submit's server_revision/
+  capture_generation; dispatches the actor's confirmed intents at the end of an actor-scoped
+  run. UI: `OfflineAuditRelayPanel` on the online AuditDashboard with distinct visible states.
+  Additive Dexie fields only (no schema-version bump).
+- Offline Auditor decision = DRAFT INTENT; finalised only in the Auditor's own authenticated
+  session via `cashbook_review_decision` (origin from `auth.uid()`, never Dexie PIN/user-id).
+  Changed submission → `content_changed` flag (RPC never called); server refusal → mapped flag;
+  never silently approved. Both reconnect orders handled idempotently (Auditor-first holds as
+  `waitingForSync` until the capture syncs). Two-person rules unchanged.
+- Tests (+13, `src/utils/auditRelay.test.ts`): ordering (decision before upload → held, then
+  finalises), unconfirmed held, completing approval, idempotent no-op + stable op-id, changed
+  submission flagged, verification failure flagged + recoverable, actor isolation + fail-closed.
+  Checks: tsc 0; vitest 338 pass; eslint baseline (1 pre-existing error + 6 warnings); vite build ok.
+- PENDING (connector can't mint user JWTs / invoke Edge Functions): authenticated hosted run of
+  the full shared-device reconnect (both orders). Server logic live + prior authenticated-UAT'd;
+  client relay logic proven by unit tests. See `phase3-final-report.md` + `phase3-backend-log.md`.
 
 ### 2026-12-10 — offline-pin-relay phase12-review fix iteration #2 (findings 1–2; 3–4 accepted)
 - `phase12-review.json` verdict CHANGES_REQUESTED again → fixed findings 1 & 2; LOW findings 3 & 4
