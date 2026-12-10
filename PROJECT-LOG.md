@@ -8,6 +8,21 @@
 
 ## CURRENT STATE  (as of 2026-12-10)
 
+> **offline-pin-relay phase12-review FIX ITERATION #2 (verdict CHANGES_REQUESTED, findings 1-4).**
+> Fixed on `feat/treasurer-dashboard-v1`, commit `b21d8d0d`, client-only, no backend change.
+> Findings 1-2 fixed; LOW findings 3-4 accepted as-is per `USER-DECISION-finding1.md` (deferred to
+> Phase 3 server verification). (1, MED — Auditor-only per user decision) `recordOfflineAuditApproval`
+> + the OfflineAuditReview approve button now gate on a new matrix-routed
+> `canRecordOfflineAuditApproval()` = `audit.approve` `A` (Auditor); Elder/Chairperson `O` override
+> holders are refused offline (an unlogged override would break invariant #6) and approve online as
+> before — no role strings. (2, MED — per-assignment) new `pickOfflineEligibleAccess()` resolves
+> offline eligibility over ALL active assignments (deterministic, fail-closed) instead of one
+> non-deterministic primary row; `activateOffline`, `revalidateOnReconnect`, `LoginForm`
+> (new `ctx.offlineAccess`) and `LoginPage` bind the offline profile/credential to the user's
+> ELIGIBLE assignment, so a mixed-role user's offline access stays within that congregation.
+> Verified: tsc 0; vitest 325 pass (+4); eslint baseline (1 pre-existing error + 6 warnings);
+> vite build ok. NO push, NO deploy. Loop ends when `phase12-review.json` = APPROVED.
+>
 > **offline-pin-relay phase12-review FIX ITERATION (verdict was CHANGES_REQUESTED).** All 4
 > findings fixed on `feat/treasurer-dashboard-v1`, commit `a1c653d6`, no backend change:
 > (1+2, HIGH) AppHeader's offline-PIN menu (Enable/Change/Remove) is now gated by
@@ -185,10 +200,10 @@ launch decision (see Open items).
 - Shared test-user passwords are being ROTATED — do not rely on any password in old notes.
 
 **Local working-tree notes:** `src/audit/ProofLink.tsx` has a pre-existing whitespace-only
-uncommitted change — leave it untouched. Baselines: vitest 321 pass (offline-pin-relay added
-23: offlinePinEligibility 9, captureRepo.burialDate 4, offlineAuditHandoff 10; + 3 review-fix
-content-anchor tests); lint = 1 pre-existing error (`_params` unused in `captureRepo.ts`) + 6
-warnings; typecheck 0.
+uncommitted change — leave it untouched. Baselines: vitest 325 pass (phase12-review fix #2 added
+4: offlinePinEligibility pickOfflineEligibleAccess 2 + activateOffline per-assignment 2; the
+offlineAuditHandoff finding-1 test was extended, not added); lint = 1 pre-existing error
+(`_params` unused in `captureRepo.ts`) + 6 warnings; typecheck 0.
 
 **Specs authored, NOT built, migrations NOT applied (revised 2026-11-27; awaiting user decisions)**
 - `.kiro/specs/expense-payment-source` (revision 6) — exactly two expense sources (cash from collections, pre-paid by a
@@ -227,6 +242,26 @@ warnings; typecheck 0.
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-10 — offline-pin-relay phase12-review fix iteration #2 (findings 1–2; 3–4 accepted)
+- `phase12-review.json` verdict CHANGES_REQUESTED again → fixed findings 1 & 2; LOW findings 3 & 4
+  accepted as-is per `USER-DECISION-finding1.md` (local anchor is a non-authoritative marker; the
+  required-proofs/pre-anchor enforcement is Phase 3 server verification, out of scope this loop).
+  One commit `b21d8d0d` on `feat/treasurer-dashboard-v1`; client-only, no backend/migration/deploy.
+- Finding 1 (MED, Auditor-only per user decision): new matrix helper `canRecordOfflineAuditApproval()`
+  (`audit.approve` `A` only) gates `recordOfflineAuditApproval` + the OfflineAuditReview approve button.
+  Elder/Chairperson `O` override holders refused offline (invariant #6 — no unlogged override); they
+  approve online under the existing workflow. No role strings (steering #1).
+- Finding 2 (MED, per-assignment): new `pickOfflineEligibleAccess()` picks the first offline-eligible
+  assignment across ALL active rows (deterministic, fail-closed). `activateOffline` +
+  `revalidateOnReconnect` fetch all active rows and bind the credential to the eligible assignment;
+  `LoginForm` resolves it into new `ctx.offlineAccess` and `LoginPage` caches the offline profile for
+  that assignment. A mixed-role user (e.g. Treasurer in A, Secretary in B) now resolves to their
+  eligible congregation instead of whichever non-deterministic primary row won.
+- Tests +4 (pickOfflineEligibleAccess ×2, activateOffline per-assignment ×2); offlineAuditHandoff
+  finding-1 test extended to assert Elder/Chairperson refused + Auditor admitted; two auth test mocks
+  made thenable for the multi-row access query. Checks: tsc 0; vitest 325 pass; eslint baseline
+  (1 pre-existing error + 6 warnings); vite build ok. Phase 3 still NOT built. Loop ends at APPROVED.
 
 ### 2026-12-10 — offline-pin-relay phase12-review fix iteration (findings 1–4)
 - `phase12-review.json` verdict was CHANGES_REQUESTED → fixed all 4 findings. One commit
