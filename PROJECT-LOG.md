@@ -6,8 +6,30 @@
 
 ---
 
-## CURRENT STATE  (as of 2026-12-10)
+## CURRENT STATE  (as of 2026-12-11)
 
+> **offline-pin-relay TASK COMPLETE — FINAL REPORT delivered on `feat/treasurer-dashboard-v1`.**
+> All phases (1, 1b, 2, 3) implemented CLIENT-ONLY; both review gates APPROVED
+> (`phase12-review.json`, `phase3-review.json`). NO backend migration, NO Edge deploy, NO live
+> write, NO push, NO merge. Branch tip before this docs commit = `f6e18631`. The migration gate
+> was NOT triggered: Phase 3 reuses the ALREADY-LIVE server chokepoint
+> (`cashbook_submit_period`, `cashbook_review_decision`, `cashbook_review_ready` + GUC-guarded
+> triggers), confirmed by read-only `pg_get_functiondef`. **PENDING the user (connector cannot
+> mint JWTs / invoke Edge Functions):** authenticated hosted run of the full shared-device
+> reconnect in BOTH orders (Treasurer-first and Auditor-first) driving a real `AuditApproved`
+> via an independent second sign-off — Preview/CLI-pending, no server change needed.
+> **Leaked-password protection: NOT available on Free tier (requires Pro).** Supabase docs:
+> "Leaked password protection is available on the Pro Plan and above." Read-only status only —
+> nothing toggled, connector cannot change Auth config; enable from the dashboard after Pro
+> upgrade before launch. **Point 6 (phone responsiveness / capture redesign) OUT OF SCOPE,
+> untouched.** Local suite on `f6e18631`: tsc 0; vitest 338 pass (+13 relay); eslint baseline
+> (1 pre-existing error + 6 warnings); vite build ok. Full write-up:
+> `.agents/tasks/offline-pin-relay/FINAL-REPORT.md` (+ `phase3-final-report.md`,
+> `phase3-backend-log.md`). **NEXT:** user pushes this branch → Preview UAT of the offline PIN
+> relay; then the pending authenticated shared-device reconnect round-trip; address the 5
+> non-blocking phase3-review findings before pilot. A pre-existing unstaged whitespace change in
+> `src/audit/ProofLink.tsx` is left untouched/uncommitted.
+>
 > **offline-pin-relay PHASE 3 IMPLEMENTED (reconnect sync relay + server verification) on
 > `feat/treasurer-dashboard-v1`.** CLIENT-ONLY; NO backend migration, NO live write, NO push,
 > NO deploy. Phase 3 reuses the ALREADY-LIVE server chokepoint (`cashbook_submit_period`,
@@ -265,6 +287,22 @@ offlineAuditHandoff finding-1 test was extended, not added); lint = 1 pre-existi
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-11 — offline-pin-relay FINAL REPORT (task close-out; no feature code change)
+- Produced `.agents/tasks/offline-pin-relay/FINAL-REPORT.md`: Phase 0 verdict (relay by
+  "whoever reconnects" is NOT server-verifiable; finalisation requires the Auditor's own
+  authenticated session calling `cashbook_review_decision`); files-changed + commit SHAs
+  (`7482aff2`…`f6e18631`); migration/Edge = NONE applied (gate not triggered, server
+  chokepoint already live); per-test PASS/BLOCKED/UNVERIFIED (end-to-end reconnect is
+  Preview/CLI-pending — connector can't mint JWTs); verbatim quotes of the live
+  `cashbook_review_decision` / `cashbook_review_ready` bodies; the 5 non-blocking
+  phase3-review findings.
+- Leaked-password protection: confirmed read-only against Supabase docs — available on Pro
+  Plan and above only; org is Free tier so the dashboard does not expose an enable-able
+  toggle. Reported as status, not a change (connector cannot alter Auth config).
+- Both review gates APPROVED. No push, no merge, no deploy. Committed FINAL-REPORT.md +
+  PROJECT-LOG.md only; left the pre-existing `src/audit/ProofLink.tsx` whitespace change
+  untouched.
 
 ### 2026-12-10 — offline-pin-relay PHASE 3 (reconnect sync relay + server verification; client-only)
 - No `phase3-review.json` present → implemented the approved Phase 3 task (loop ends at
