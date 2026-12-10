@@ -21,7 +21,7 @@ import {
 } from "@/services/crypto";
 import { turnstileFailureMessage } from "@/lib/auth/turnstile";
 import { isHoSessionEntraAllowed } from "@/lib/districtSso";
-import { isOfflinePinEligible } from "@/lib/permissions";
+import { isOfflinePinEligible, pickOfflineEligibleAccess } from "@/lib/permissions";
 import type { Role } from "@/lib/types";
 
 // ─── Tunable security parameters ─────────────────────────────────────────────
@@ -153,25 +153,34 @@ export async function activateOffline(input: {
     return { ok: false, reason: "auth", message: "Invalid email or password." };
   }
 
-  // Step 2: load the single active access record.
-  const { data: access } = await supabase
+  // Step 2: load ALL active access records (ordered deterministically), then resolve the
+  // offline-eligible assignment PER ASSIGNMENT. A mixed-role user (e.g. Treasurer in one
+  // congregation, Secretary in another) mints a credential bound to their eligible
+  // assignment rather than to whichever single "primary" row a limit(1) happened to pick.
+  const { data: accessRows } = await supabase
     .from("user_hierarchy_access")
     .select("role, status, start_date, end_date")
     .eq("user_id", auth.user.id)
     .eq("status", "active")
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+    .order("created_at", { ascending: true });
 
-  if (!access) {
+  const rows = (accessRows ?? []) as Array<{
+    role: Role;
+    status: string;
+    start_date: string;
+    end_date: string | null;
+  }>;
+  if (rows.length === 0) {
     await supabase.auth.signOut();
     return { ok: false, reason: "no_access", message: "Access is restricted to registered members." };
   }
 
-  // Step 2b: offline PIN eligibility is matrix-routed (single source of truth). An
-  // online-only role (Super Admin grant, HO, Apostle, Overseer, Secretary) is refused
-  // here so no PIN credential is ever minted for it. Fail-closed.
-  if (!isOfflinePinEligible(access.role as Role)) {
+  // Step 2b: offline PIN eligibility is matrix-routed (single source of truth) and
+  // evaluated per assignment. With NO eligible assignment the user is online-only
+  // (Super Admin grant, HO, Apostle, Overseer, Secretary) and is refused here so no PIN
+  // credential is ever minted for it. Fail-closed.
+  const access = pickOfflineEligibleAccess(rows);
+  if (!access) {
     await supabase.auth.signOut();
     return { ok: false, reason: "ineligible", message: OFFLINE_INELIGIBLE_MSG };
   }
@@ -301,14 +310,12 @@ export async function revalidateOnReconnect(userId?: string): Promise<Revalidati
   }
 
   const supabase = createClient();
-  const { data: access, error } = await supabase
+  const { data: accessRows, error } = await supabase
     .from("user_hierarchy_access")
     .select("role, status, start_date, end_date")
     .eq("user_id", credential.userId)
     .eq("status", "active")
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+    .order("created_at", { ascending: true });
 
   // Any failure to complete re-validation is non-authorizing (Req 6.6).
   if (error) {
@@ -316,7 +323,18 @@ export async function revalidateOnReconnect(userId?: string): Promise<Revalidati
     return { ok: false, reason: "error", message: "Re-validation failed." };
   }
 
-  // Deactivated / revoked -> invalidate credential and end session (Req 6.4, 15.5).
+  const rows = (accessRows ?? []) as Array<{
+    role: Role;
+    status: string;
+    start_date: string;
+    end_date: string | null;
+  }>;
+
+  // Resolve the SAME offline-eligible assignment the credential is bound to (per
+  // assignment, matrix-routed). Deactivated/revoked OR no-longer-offline-eligible (e.g.
+  // the eligible assignment was removed, leaving only online-only roles) -> invalidate the
+  // credential and end the session, fail-closed (Req 6.4, 15.5).
+  const access = pickOfflineEligibleAccess(rows);
   if (!access) {
     currentSession = null;
     await db.credentials.delete(credential.userId);

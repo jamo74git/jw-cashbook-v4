@@ -44,6 +44,9 @@ vi.mock("@/lib/supabase/client", () => ({
         order: () => builder,
         limit: () => builder,
         maybeSingle: async () => mock.accessResult,
+        // Thenable: awaiting the builder (the multi-row active-access query) resolves to the
+        // configured rows, so activateOffline can resolve eligibility per assignment.
+        then: (resolve: (v: unknown) => unknown) => resolve(mock.accessResult),
       };
       return builder;
     },
@@ -76,7 +79,7 @@ const FAR_FUTURE = "2999-01-01T00:00:00.000Z";
 async function activate(userId: string, pin: string, role: Role) {
   mock.signInResult = { data: { user: { id: userId } }, error: null };
   mock.accessResult = {
-    data: { role, status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE },
+    data: [{ role, status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE }],
     error: null,
   };
   const res = await activateOffline({

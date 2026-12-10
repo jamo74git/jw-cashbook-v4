@@ -161,12 +161,18 @@ describe("recordOfflineAuditApproval — fail-closed guards", () => {
     expect(res).toEqual({ ok: false, reason: "self_review" });
   });
 
-  it("refuses a role without audit.approve (e.g. Treasurer/Secretary) via the matrix", async () => {
+  it("is Auditor-only: refuses Treasurer/Secretary AND the Elder/Chairperson 'O' override holders (finding 1)", async () => {
     const submitted = await captureAndSubmit({ userId: TREASURER, congregationId: CONG_A, weekKey: "2020-01-W1", week: 1 });
-    for (const role of ["Treasurer", "Secretary"] as const) {
+    // No audit.approve at all (Treasurer/Secretary) AND 'O' override holders (Elder/Chairperson):
+    // an unlogged offline override would break invariant #6, so offline approval is the
+    // Auditor's 'A' signature only — all routed through the matrix, never a role string.
+    for (const role of ["Treasurer", "Secretary", "Elder", "Chairperson"] as const) {
       const res = await recordOfflineAuditApproval({ periodLocalId: submitted.localId, auditorUserId: "other-user", auditorRole: role, congregationIds: [CONG_A] });
       expect(res).toEqual({ ok: false, reason: "ineligible_role" });
     }
+    // The Auditor ('A') is admitted.
+    const ok = await recordOfflineAuditApproval({ periodLocalId: submitted.localId, auditorUserId: AUDITOR, auditorRole: "Auditor", congregationIds: [CONG_A] });
+    expect(ok.ok).toBe(true);
   });
 
   it("refuses a non-existent period", async () => {

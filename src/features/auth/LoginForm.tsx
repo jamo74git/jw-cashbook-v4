@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createClient } from "@/lib/supabase/client";
-import { getDashboardRoute, mySuperAdminGrantStatus } from "@/lib/permissions";
+import { getDashboardRoute, mySuperAdminGrantStatus, pickOfflineEligibleAccess } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,12 +16,23 @@ export interface AuthenticatedContext {
   password: string;
   role: Role;
   turnstileToken: string | null;
-  // Scope captured for the offline profile / breadcrumb (offline-pin-multiuser).
+  // Scope captured for the offline profile / breadcrumb (offline-pin-multiuser). These
+  // reflect the PRIMARY (earliest) active assignment and drive online routing/display.
   congregationId: string | null;
   hierarchyId: string | null;
   scopeLevel: HierarchyLevel;
   accessStartDate: string | null;
   accessEndDate: string | null;
+  // The OFFLINE-eligible assignment resolved PER ASSIGNMENT (matrix-routed), or null when
+  // the user is online-only in every assignment. The offline profile + PIN setup bind to
+  // THIS assignment so a mixed-role user's offline access stays within their eligible
+  // congregation rather than following whichever single primary row won.
+  offlineAccess: {
+    role: Role;
+    congregationId: string | null;
+    hierarchyId: string | null;
+    scopeLevel: HierarchyLevel;
+  } | null;
 }
 
 interface LoginFormProps {
@@ -83,22 +94,23 @@ export function LoginForm({ onAuthenticated }: LoginFormProps) {
       return;
     }
 
-    // Step 2: active access record.
-    const { data: access, error: accessError } = await supabase
+    // Step 2: active access records. Fetch ALL (deterministically ordered) so offline
+    // eligibility can be resolved per assignment; the PRIMARY (earliest) row still drives
+    // the online date-window check and dashboard routing, unchanged.
+    const { data: accessRows, error: accessError } = await supabase
       .from("user_hierarchy_access")
       .select("role, status, start_date, end_date, congregation_id, hierarchy_id, scope_level")
       .eq("user_id", data.user.id)
       .eq("status", "active")
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
+      .order("created_at", { ascending: true });
 
-    if (accessError || !access) {
+    if (accessError || !accessRows || accessRows.length === 0) {
       await supabase.auth.signOut();
       setLoading(false);
       setError("Access is restricted to registered congregation members.");
       return;
     }
+    const access = accessRows[0];
 
     // Step 3: date window.
     const nowIso = new Date().toISOString();
@@ -132,6 +144,20 @@ export function LoginForm({ onAuthenticated }: LoginFormProps) {
 
     const role = access.role as Role;
 
+    // Resolve the offline-eligible assignment PER ASSIGNMENT (matrix-routed). null when the
+    // user is online-only everywhere; otherwise the offline profile + PIN bind to this row.
+    const eligibleRow = pickOfflineEligibleAccess(
+      accessRows as Array<{ role: Role } & Record<string, unknown>>
+    );
+    const offlineAccess = eligibleRow
+      ? {
+          role: eligibleRow.role as Role,
+          congregationId: (eligibleRow.congregation_id as string | null) ?? null,
+          hierarchyId: (eligibleRow.hierarchy_id as string | null) ?? null,
+          scopeLevel: (eligibleRow.scope_level as HierarchyLevel) ?? "Congregation",
+        }
+      : null;
+
     // Resolve how to continue once (PIN setup hand-off, or route to the dashboard).
     const continueSignIn = () => {
       if (onAuthenticated) {
@@ -146,6 +172,7 @@ export function LoginForm({ onAuthenticated }: LoginFormProps) {
           scopeLevel: (access.scope_level as HierarchyLevel) ?? "Congregation",
           accessStartDate: (access.start_date as string | null) ?? null,
           accessEndDate: (access.end_date as string | null) ?? null,
+          offlineAccess,
         });
       } else {
         navigate(getDashboardRoute(role));

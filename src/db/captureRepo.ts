@@ -19,7 +19,7 @@ import { computeRequiredManifest } from "@/lib/completeCapture";
 import { getOrCreateDeviceId } from "@/lib/deviceId";
 import { getCurrentOacWeek, isFutureOacService } from "@/lib/oacWeeks";
 import { isFutureDate, localTodayISO } from "@/lib/captureTotals";
-import { hasPermission } from "@/lib/permissions";
+import { canRecordOfflineAuditApproval } from "@/lib/permissions";
 
 export type TabKey = "Members" | "Officers" | "Burial" | "Expenses" | "Banking";
 
@@ -715,7 +715,10 @@ export type OfflineAuditResult =
 /**
  * Record an Auditor's OFFLINE approval of a locally-submitted period, under the AUDITOR's
  * identity ("Approval pending sync"). Fail-closed and strictly local:
- *   - the actor's role must hold audit.approve (routed through the matrix, not a role string);
+ *   - the actor must hold the AUDITOR signature (audit.approve "A"), routed through the
+ *     matrix via canRecordOfflineAuditApproval (not a role string). Elder/Chairperson "O"
+ *     override holders are refused here — an unlogged offline override would break
+ *     invariant #6; they approve online under the existing workflow (finding-1 decision);
  *   - the period must exist, sit within the auditor's congregation scope, and be Submitted;
  *   - the submitter cannot self-approve (independence; the Treasurer captured the period);
  *   - the current content must still match the fingerprint frozen at submit, so the
@@ -732,7 +735,7 @@ export async function recordOfflineAuditApproval(input: {
   congregationIds: string[];
   comment?: string | null;
 }): Promise<OfflineAuditResult> {
-  if (!hasPermission(input.auditorRole, "audit.approve")) {
+  if (!canRecordOfflineAuditApproval(input.auditorRole)) {
     return { ok: false, reason: "ineligible_role" };
   }
   const p = await db.periods.get(input.periodLocalId);

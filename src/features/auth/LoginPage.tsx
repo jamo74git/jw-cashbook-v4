@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { db, type OfflineUserProfile } from "@/db/schema";
-import { getDashboardRoute, isOfflinePinEligible } from "@/lib/permissions";
+import { getDashboardRoute } from "@/lib/permissions";
 import {
   activateOffline,
   unlockOffline,
@@ -53,12 +53,15 @@ export function LoginPage() {
   }, [online]);
 
   async function handleAuthenticated(ctx: AuthenticatedContext) {
-    // Offline eligibility (matrix-routed, single source of truth). Online-only roles
-    // (Super Admin grant, HO, Apostle, Overseer, Secretary) get NO offline PIN setup,
-    // NO offline profile for the picker, and NO offline reference/financial caching.
-    const eligible = isOfflinePinEligible(ctx.role);
+    // Offline eligibility is resolved PER ASSIGNMENT upstream (matrix-routed, single source
+    // of truth): ctx.offlineAccess is the user's eligible assignment, or null when they are
+    // online-only in every assignment (Super Admin grant, HO, Apostle, Overseer, Secretary).
+    // An online-only user gets NO offline PIN setup, NO offline profile for the picker, and
+    // NO offline reference/financial caching. The cached profile binds to the ELIGIBLE
+    // assignment, so a mixed-role user's offline access stays within that congregation.
+    const offline = ctx.offlineAccess;
 
-    if (eligible) {
+    if (offline) {
       // Populate offline reference caches while we have an active online session.
       autoRefreshReferenceCache();
       // Persist a fresh non-secret offline profile (whether or not a PIN is set now),
@@ -67,18 +70,18 @@ export function LoginPage() {
         await persistOfflineUserProfile({
           userId: ctx.userId,
           email: ctx.email,
-          role: ctx.role,
-          congregationId: ctx.congregationId,
-          hierarchyId: ctx.hierarchyId,
-          scopeLevel: ctx.scopeLevel,
+          role: offline.role,
+          congregationId: offline.congregationId,
+          hierarchyId: offline.hierarchyId,
+          scopeLevel: offline.scopeLevel,
         });
       } catch {
         // Non-blocking: login proceeds even if the profile cache write fails.
       }
     }
 
-    // Online-only roles proceed straight to their dashboard — never prompted for a PIN.
-    if (!eligible) {
+    // Online-only users proceed straight to their dashboard — never prompted for a PIN.
+    if (!offline) {
       navigate(getDashboardRoute(ctx.role));
       return;
     }

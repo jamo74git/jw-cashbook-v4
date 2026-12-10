@@ -189,6 +189,38 @@ export function isOfflinePinEligible(role: Role): boolean {
   return true;
 }
 
+/**
+ * From a user's active hierarchy-access rows, pick the ONE assignment the offline path
+ * (PIN setup, the cached profile, the account picker, unlock, reconnect re-validation)
+ * should bind to. Offline eligibility is evaluated PER ASSIGNMENT via isOfflinePinEligible,
+ * so a mixed-role user (e.g. Treasurer in congregation A, Secretary in congregation B)
+ * resolves to their eligible assignment and offline access stays within it — never a
+ * verdict read off whichever single "primary" row a non-deterministic limit(1) returned.
+ *
+ * Deterministic: callers pass rows already ordered (created_at ascending) and the first
+ * offline-eligible row wins. Fail-closed: returns null when NO assignment is offline-
+ * eligible, so an online-only user is never offered a PIN, cached, or listed in the picker.
+ */
+export function pickOfflineEligibleAccess<T extends { role: Role }>(rows: T[]): T | null {
+  for (const row of rows) {
+    if (isOfflinePinEligible(row.role)) return row;
+  }
+  return null;
+}
+
+/**
+ * May this role RECORD an offline audit approval (Phase 2 shared-device handoff)?
+ * AUDITOR-ONLY by the user's finding-1 decision: the audit SIGNATURE is the "A" code on
+ * audit.approve. Elder and Chairperson hold "O" (override) on audit.approve for their
+ * separate online drill-in / acting-auditor paths, but recording an offline approval under
+ * "O" would be an unlogged override and break invariant #6 (self-review exceptions are
+ * audited), so they are NOT admitted here — they continue to approve online under the
+ * existing workflow. Matrix-routed, never a role string; fail-closed on any non-"A" code.
+ */
+export function canRecordOfflineAuditApproval(role: Role): boolean {
+  return getPermission(role, "audit.approve") === "A";
+}
+
 // ─── Core Permission Check Functions ────────────────────────────────────────
 
 /**

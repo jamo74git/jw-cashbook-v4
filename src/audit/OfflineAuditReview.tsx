@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentIdentity, type CurrentIdentity } from "@/lib/identity";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, canRecordOfflineAuditApproval } from "@/lib/permissions";
 import {
   getLocalAuditQueue,
   getLineItems,
@@ -133,7 +133,10 @@ export function OfflineAuditReview() {
     return <p className="p-6 text-sm text-destructive">Access denied. Auditor role required.</p>;
   }
 
-  const canApprove = hasPermission(identity.role, "audit.approve");
+  // Auditor-only (audit.approve "A"), routed through the matrix (finding-1 decision). An
+  // Elder/Chairperson "O" override holder may view the queue but cannot record an offline
+  // approval; they continue to approve online under the existing workflow.
+  const canApprove = canRecordOfflineAuditApproval(identity.role);
 
   // Totals for the selected period (reuses the shared capture math).
   const ci: CaptureItem[] = items.map((i) => ({

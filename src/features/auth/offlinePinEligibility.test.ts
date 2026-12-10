@@ -38,13 +38,16 @@ vi.mock("@/lib/supabase/client", () => ({
         order: () => builder,
         limit: () => builder,
         maybeSingle: async () => mock.accessResult,
+        // Thenable: awaiting the builder (the multi-row active-access query) resolves to the
+        // configured rows, so activateOffline can resolve eligibility per assignment.
+        then: (resolve: (v: unknown) => unknown) => resolve(mock.accessResult),
       };
       return builder;
     },
   }),
 }));
 
-import { isOfflinePinEligible, getPermission, hasPermission } from "@/lib/permissions";
+import { isOfflinePinEligible, getPermission, hasPermission, pickOfflineEligibleAccess } from "@/lib/permissions";
 import {
   activateOffline,
   unlockOffline,
@@ -65,7 +68,7 @@ const ONLINE_ONLY: Role[] = ["HO", "Apostle", "Overseer", "Secretary"];
 async function activate(userId: string, pin: string, role: Role) {
   mock.signInResult = { data: { user: { id: userId } }, error: null };
   mock.accessResult = {
-    data: { role, status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE },
+    data: [{ role, status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE }],
     error: null,
   };
   return activateOffline({ email: `${userId}@test`, password: "pw", pin, iterations: LOW_ITERS });
@@ -147,6 +150,56 @@ describe("offline path routes through the capability", () => {
     const res = await unlockOffline("1234", "stale-sec");
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe("ineligible");
+  });
+});
+
+describe("pickOfflineEligibleAccess — per-assignment resolution (finding 2)", () => {
+  it("returns the FIRST offline-eligible assignment, skipping online-only rows", () => {
+    const rows = [
+      { role: "Secretary" as Role, congregation_id: "cong-B" },
+      { role: "Treasurer" as Role, congregation_id: "cong-A" },
+      { role: "Auditor" as Role, congregation_id: "cong-C" },
+    ];
+    expect(pickOfflineEligibleAccess(rows)?.role).toBe("Treasurer");
+    expect(pickOfflineEligibleAccess(rows)?.congregation_id).toBe("cong-A");
+  });
+
+  it("returns null when every assignment is online-only (fail-closed)", () => {
+    const rows = [{ role: "Secretary" as Role }, { role: "HO" as Role }, { role: "Overseer" as Role }];
+    expect(pickOfflineEligibleAccess(rows)).toBeNull();
+  });
+});
+
+describe("activateOffline resolves eligibility per assignment (mixed-role — finding 2)", () => {
+  it("mints the credential for the ELIGIBLE assignment even when the primary row is online-only", async () => {
+    // Earliest (primary) row is an online-only Secretary; a later row is an eligible Treasurer.
+    mock.signInResult = { data: { user: { id: "mixed-user" } }, error: null };
+    mock.accessResult = {
+      data: [
+        { role: "Secretary", status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE },
+        { role: "Treasurer", status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE },
+      ],
+      error: null,
+    };
+    const res = await activateOffline({ email: "mixed@test", password: "pw", pin: "1234", iterations: LOW_ITERS });
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.credential.role).toBe("Treasurer"); // bound to the eligible assignment
+  });
+
+  it("refuses ('ineligible') when EVERY assignment is online-only, minting no credential", async () => {
+    mock.signInResult = { data: { user: { id: "online-only-user" } }, error: null };
+    mock.accessResult = {
+      data: [
+        { role: "Secretary", status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE },
+        { role: "HO", status: "active", start_date: FAR_PAST, end_date: FAR_FUTURE },
+      ],
+      error: null,
+    };
+    const res = await activateOffline({ email: "oo@test", password: "pw", pin: "1234", iterations: LOW_ITERS });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe("ineligible");
+    expect(await db.credentials.get("online-only-user")).toBeUndefined();
+    expect(mock.signOutCount).toBeGreaterThan(0);
   });
 });
 
