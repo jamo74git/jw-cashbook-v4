@@ -8,6 +8,17 @@
 
 ## CURRENT STATE  (as of 2026-12-11)
 
+> **tender-financial-readiness STARTED — new branch `feat/tender-financial-readiness`
+> created from the approved `feat/treasurer-dashboard-v1` tip. Recorded baseline commit =
+> `078914f5`.** Environment confirmed before any data change: both `.env.production` and
+> `.env.local` `NEXT_PUBLIC_SUPABASE_URL` resolve to project ref **`cwdyixafvylzgtpsfmwr`**,
+> and Supabase MCP `get_project` confirms it is the pre-production dev/demo backend
+> (`jw-cashbook-v4`, org `hskivsonojglyvmwtemx`, `eu-west-1`, `ACTIVE_HEALTHY`, PG17).
+> Baselines captured with NO code change: tsc 0; eslint 1 pre-existing error
+> (`_params` in captureRepo.ts) + 6 warnings; vitest 338 pass (44 files); vite build ok.
+> Artifacts: `.agents/tasks/tender-financial-readiness/environment.md`. Pre-existing
+> whitespace change in `src/audit/ProofLink.tsx` left untouched. NO push, NO merge, NO deploy.
+>
 > **offline-pin-relay TASK COMPLETE — FINAL REPORT delivered on `feat/treasurer-dashboard-v1`.**
 > All phases (1, 1b, 2, 3) implemented CLIENT-ONLY; both review gates APPROVED
 > (`phase12-review.json`, `phase3-review.json`). NO backend migration, NO Edge deploy, NO live
@@ -287,6 +298,19 @@ offlineAuditHandoff finding-1 test was extended, not added); lint = 1 pre-existi
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-11 — tender-financial-readiness setup (branch + baselines; no code change)
+- Confirmed on branch `feat/tender-financial-readiness` with HEAD == baseline commit
+  `078914f5` (approved tip of `feat/treasurer-dashboard-v1`). Recorded as the baseline.
+- Environment confirmation (required before any data change): `.env.production` and
+  `.env.local` both point `NEXT_PUBLIC_SUPABASE_URL` at `cwdyixafvylzgtpsfmwr.supabase.co`;
+  MCP `get_project(cwdyixafvylzgtpsfmwr)` → `jw-cashbook-v4`, `ACTIVE_HEALTHY`, the
+  designated pre-production dev/demo backend. Target = demonstration environment.
+- Baselines (no code touched): tsc 0; eslint 1 pre-existing error + 6 warnings; vitest 338
+  pass; vite build ok — all match expectations. Recorded in
+  `.agents/tasks/tender-financial-readiness/environment.md`.
+- Left the pre-existing `src/audit/ProofLink.tsx` whitespace change untouched. No push,
+  no merge, no deploy. Committed PROJECT-LOG.md + environment.md only.
 
 ### 2026-12-11 — offline-pin-relay FINAL REPORT (task close-out; no feature code change)
 - Produced `.agents/tasks/offline-pin-relay/FINAL-REPORT.md`: Phase 0 verdict (relay by
