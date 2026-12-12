@@ -8,6 +8,30 @@
 
 ## CURRENT STATE  (as of 2026-12-11)
 
+> **tender-financial-readiness — FINAL READINESS REPORT delivered (Phase A→B→C→D complete).**
+> Consolidated report at `.agents/tasks/tender-financial-readiness/final-report.md`. Demo on
+> **Thursday 17 Dec 2026** is READY: no hard blocker. Environment confirmed = dev/demo backend
+> `cwdyixafvylzgtpsfmwr` (both env files + MCP `get_project`). Phase A (read-only, no code
+> change): monthly-submit + mgmt-visibility checks 1/2/3/5 PASS; check 4 PASS for
+> Elder/Overseer/HO, **GAP for Apostle** (empty `/review` — deferred feature, not auto-fixed).
+> Phase C data supplement (INSERT-only, idempotent, SYNTH-tagged) already applied: periods
+> 60→92 (+32 Nov-2026), lines 415→539 (+124), attachments 22→88 (+66), + 66 proof PNGs in
+> `cashbook-proofs` (0 orphans either way). Scenarios: burial-only = Pine Vale PM W3 (Nov 15,
+> AuditApproved, Burial via NORMAL capture); 2× explicit R0 = Alder Creek + Elm Terrace PM W4
+> (Nov 22, AuditApproved, 0 lines, count toward completeness). Completeness: **Sept 2026
+> all-approved = complete/submittable demo; Nov 2026 none all-approved = realistic
+> in-progress**. Phase D R0 regression PASS (submit/sync/audit/completeness; vitest 338 pass);
+> burial-only definitively MUST use normal capture (R0 path loses burial). **Proof bytes
+> outstanding: NONE.** Commits `078914f5..HEAD`: 3d7b3568, 494928e9, d98254bc, df4fd4e6,
+> e699ad28, 0c766af3 (all docs/chore) + this report commit; only code-tree change is the
+> pre-existing untouched whitespace in `src/audit/ProofLink.tsx`. **NO push / merge / deploy.**
+> **DECISIONS/PENDING before Thu:** (1) optional narrow Nov UPDATE to show a fully-complete
+> November (needs separate sign-off); (2) Apostle landing — route fix vs build deferred
+> rollup; (3) strict AM/PM expected-grid vs current on-demand model; (4) authenticated
+> hosted/browser round-trip (R0 submit→AuditApproved; shared-device reconnect both orders) is
+> **PENDING the user's branch push + Vercel Preview UAT** (connector can't mint JWTs); no
+> Preview alias exists yet for `feat/tender-financial-readiness`.
+>
 > **tender-financial-readiness — Nov-2026 DEMO DATA SUPPLEMENT APPLIED (Phase B→C→D).**
 > Read-only Phase B inventory + a user-approved, INSERT-only/idempotent/SYNTH-tagged seed
 > PLAN were produced and passed the DATA-WRITE GATE (go-ahead received). Phase C then wrote
@@ -323,6 +347,21 @@ offlineAuditHandoff finding-1 test was extended, not added); lint = 1 pre-existi
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-11 — tender-financial-readiness FINAL readiness report (no code/data/deploy change)
+- Compiled `.agents/tasks/tender-financial-readiness/final-report.md` from the phase
+  hand-offs (environment, Phase A, Phase B inventory + seed plan, Phase C, Phase D). Pure
+  consolidation — no app code, no data, no schema change; no push/merge/deploy.
+- Headlines: env = dev/demo `cwdyixafvylzgtpsfmwr` (confirmed 3 ways); Phase A checks
+  1/2/3/5 PASS, check 4 GAP only for Apostle (deferred, not auto-fixed); Nov-2026 data
+  present-vs-added tabulated (60→92 periods, +124 lines, +66 attachments, +66 proof PNGs,
+  0 orphans); burial-only Pine Vale PM W3 (Nov 15) + 2× R0 Alder Creek/Elm Terrace PM W4
+  (Nov 22), all AuditApproved; Sept = complete-month demo, Nov = realistic in-progress;
+  R0 regression PASS (vitest 338); proof bytes outstanding = NONE.
+- Outstanding decisions before Thu 17 Dec: optional narrow Nov UPDATE for a fully-complete
+  November; Apostle landing; strict AM/PM grid vs on-demand; authenticated hosted/browser
+  round-trip PENDING the user's push + Preview (no `feat/tender-financial-readiness` alias
+  yet). Committed in a small docs commit.
 
 ### 2026-12-11 — tender demo data: Phase B inventory + Phase C/D Nov-2026 supplement (DATA WRITTEN)
 - Phase B (read-only): inventoried the 9 congregations / 3 Overseerships and the 60
