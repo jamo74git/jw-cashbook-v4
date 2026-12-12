@@ -8,6 +8,31 @@
 
 ## CURRENT STATE  (as of 2026-12-11)
 
+> **tender-financial-readiness — Nov-2026 DEMO DATA SUPPLEMENT APPLIED (Phase B→C→D).**
+> Read-only Phase B inventory + a user-approved, INSERT-only/idempotent/SYNTH-tagged seed
+> PLAN were produced and passed the DATA-WRITE GATE (go-ahead received). Phase C then wrote
+> to the dev/demo backend `cwdyixafvylzgtpsfmwr` in ONE atomic statement: **+32 Nov-2026
+> periods (16 AM + 16 PM), +124 line items, +66 `cashbook_attachment` rows**, plus **66
+> synthetic proof PNGs uploaded to `cashbook-proofs`** (Option A; file_url = bare key so
+> `ProofLink` signs + opens them). Totals 60→92 periods, 415→539 lines, 22→88 attachments.
+> NO existing row updated/deleted; everything tagged (`requestor_comment`/`manual_reference`/
+> `receipt_number` LIKE 'SYNTH%', `bank_reference='SYNTH-PROOF'`, keys under `…/SYNTH/…`).
+> Scenarios verified in-DB: burial-only = Pine Vale PM W3 (2026-11-15, AuditApproved, Burial
+> only via NORMAL capture — R0 workflow can't carry burial); 2 explicit R0 = Alder Creek +
+> Elm Terrace PM W4 (2026-11-22, AuditApproved, 0 lines, count toward completeness). Realism:
+> high W1/W5, low W2/W3 (several no-expense), medium W4, PM<AM, Westrand leaner. Completeness
+> (`v_congregation_month_status`, `all_approved=bool_and(status='AuditApproved')`): **Sept
+> 2026 fully approved for all congregations = the "complete/submittable to Overseer" demo**;
+> **Nov 2026 no congregation fully approved** (realistic in-progress; drafts block submit).
+> The "seed a complete Nov via insert-only" conditional did NOT fire — every congregation
+> already had a pre-existing non-AuditApproved Nov period, and a narrow Nov UPDATE was NOT
+> authorised in this run. Phase D regression: NO app code changed → `npx vitest run` **338
+> pass / 44 files** (R0 no-tithing freeze, zero-line Submitted sync, status-flow all green).
+> Reports: `.agents/tasks/tender-financial-readiness/phaseB-inventory.md`,
+> `phaseB-seed-plan.md`, `phaseCD-report.md`. NO push, NO merge, NO deploy. **NEXT:** user
+> decides on Preview UAT / branch push; optional separate sign-off to UPDATE chosen existing
+> Nov periods to AuditApproved if a fully-complete November is wanted for the demo.
+>
 > **tender-financial-readiness STARTED — new branch `feat/tender-financial-readiness`
 > created from the approved `feat/treasurer-dashboard-v1` tip. Recorded baseline commit =
 > `078914f5`.** Environment confirmed before any data change: both `.env.production` and
@@ -298,6 +323,28 @@ offlineAuditHandoff finding-1 test was extended, not added); lint = 1 pre-existi
 ---
 
 ## SESSION JOURNAL  (newest first)
+
+### 2026-12-11 — tender demo data: Phase B inventory + Phase C/D Nov-2026 supplement (DATA WRITTEN)
+- Phase B (read-only): inventoried the 9 congregations / 3 Overseerships and the 60
+  existing periods; wrote `phaseB-inventory.md` + an INSERT-only/idempotent/SYNTH-tagged
+  `phaseB-seed-plan.md`; paused at the DATA-WRITE GATE. User gave go-ahead (approve grid,
+  Option A proofs, Sept = complete-month narrative, no Nov UPDATE).
+- Phase C (authorised write to `cwdyixafvylzgtpsfmwr`): one atomic statement added **32
+  Nov-2026 periods (16 AM + 16 PM), 124 line items, 66 attachment rows**; a PowerShell step
+  uploaded **66 synthetic proof PNGs** to `cashbook-proofs` via the Storage API (service-role
+  key read from `.env.local` at runtime, never logged). Totals: periods 60→92, lines
+  415→539, attachments 22→88 (the 22 pre-existing are all July 2026, untouched). All
+  synthetic rows SYNTH-tagged. No existing row changed; no purge/duplicate.
+- Scenarios (verified in-DB): burial-only Pine Vale PM W3 (Nov 15, AuditApproved, Burial-only
+  via normal capture); explicit R0 ×2 Alder Creek + Elm Terrace PM W4 (Nov 22, AuditApproved,
+  0 lines). Realism: high W1/W5, low W2/W3 (several no-expense), medium W4, PM<AM, Westrand
+  leaner. Completeness view: Sept 2026 all-approved (complete-month demo); Nov 2026 none
+  all-approved (realistic in-progress). The insert-only "complete November" conditional did
+  not fire (all congregations had a pre-existing non-approved Nov period; Nov UPDATE not
+  authorised).
+- Phase D: no app code changed → `npx vitest run` = **338 pass / 44 files** (R0, zero-line
+  sync, status-flow all green). Burial-only confirmed to require the normal capture workflow,
+  not the zero-line R0 path. Report: `phaseCD-report.md`. NO push / merge / deploy.
 
 ### 2026-12-11 — tender-financial-readiness setup (branch + baselines; no code change)
 - Confirmed on branch `feat/tender-financial-readiness` with HEAD == baseline commit

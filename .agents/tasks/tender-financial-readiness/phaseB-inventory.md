@@ -117,10 +117,10 @@ Members/Officers/Expenses. There is no period with Burial receipts and zero tith
   key, `congregation_id`, `transaction_date`, `bank_reference`). Audit review reads
   `cashbook_attachment.file_url` (`AuditReviewPage.tsx`) and `ProofLink.tsx` mints a
   short-lived signed URL.
-- **`cashbook_attachment` is currently EMPTY (0 rows).** Some orphaned July proof objects
-  exist in `cashbook-proofs` (and one stray in the unused `cashbook_proofs` underscore
-  bucket) but they are not linked to any attachment row, so no proof is surfaced in review
-  today. Proof-required item types (per `completeCapture.ts`): **EFT, DirectDebit, Burial,
+- **`cashbook_attachment` holds 22 rows, ALL for July 2026; November has ZERO.**
+  (Correction: an earlier draft of this file said the table was globally empty — that was
+  wrong; it reflected only the November slice. The 22 July rows are untouched by the Phase C
+  supplement.) Proof-required item types (per `completeCapture.ts`): **EFT, DirectDebit, Burial,
   Expense**. Cash is evidenced by a deposit slip, not a per-line attachment.
 - Uploading real proof **bytes** requires the Storage API (service-role/authenticated
   client); it cannot be done through SQL. An attachment row whose object does not exist
@@ -132,7 +132,8 @@ Members/Officers/Expenses. There is no period with Burial receipts and zero tith
 
 1. **No PM services at all** — the whole dataset is AM-only; AM/PM variation is absent.
 2. **No week-5 periods** — the "last Sunday" high-tithing peak cannot be shown.
-3. **No proofs linked** — zero `cashbook_attachment` rows; proof availability is nil.
+3. **No November proofs linked** — 22 `cashbook_attachment` rows exist (all July 2026);
+   November proof availability is nil.
 4. **No burial-only period** — required scenario absent.
 5. **No explicitly-flagged R0 period** — only ambiguous empty periods exist.
 6. **Nov activity is thin** — mostly W1 (approved) + W2 (draft/submitted); W3/W4 sparse.
